@@ -270,7 +270,7 @@ The `Git` trait is implemented by shelling out to `git` at first. Tests use a fa
 - Scanner tests over a fixture tree with CRLF files, non-UTF-8 files, UTF-16, ignored paths, binary files and the `TONKA/` directory.
 - The performance benchmark above, run in CI on Ubuntu.
 
-The repository tracks its own work in `TONKA/`, including the benchmark item.
+The repository tracks its own work in `TONKA/`. The benchmark item was closed with `tonka done perf-ny7x` and is read back from history.
 
 ### Distribution
 

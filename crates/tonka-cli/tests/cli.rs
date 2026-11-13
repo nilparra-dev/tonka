@@ -213,6 +213,29 @@ fn new_ids_avoid_anchors() {
     assert_eq!(ids, sorted, "ids must be unique and sorted");
 }
 
+#[cfg(unix)]
+#[test]
+fn new_item_files_are_readable() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let repo = Repo::git_init();
+    let run = repo.tonka(&["new", "A", "--area", "a"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let id = run.stdout.trim_end();
+    let mode = std::fs::metadata(repo.path().join("TONKA").join(id))
+        .unwrap()
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(mode, 0o644);
+    let mode = std::fs::metadata(repo.path().join("TONKA/README"))
+        .unwrap()
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(mode, 0o644);
+}
+
 #[test]
 fn concurrent_new_creates_two_items() {
     let repo = Repo::git_init();

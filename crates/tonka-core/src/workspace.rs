@@ -281,7 +281,10 @@ impl Workspace {
             .map_err(|err| Error::io(&readme, err))?;
         tmp.flush().map_err(|err| Error::io(&readme, err))?;
         match tmp.persist_noclobber(&readme) {
-            Ok(_) => Ok(()),
+            Ok(_) => {
+                make_readable(&readme);
+                Ok(())
+            }
             Err(err) if err.error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
             Err(err) => Err(Error::io(&readme, err.error)),
         }
@@ -322,8 +325,23 @@ impl Workspace {
         tmp.write_all(b"\n")?;
         tmp.flush()?;
         match tmp.persist_noclobber(self.item_path(&item.id)) {
-            Ok(_) => Ok(()),
+            Ok(_) => {
+                make_readable(&self.item_path(&item.id));
+                Ok(())
+            }
             Err(err) => Err(err.error),
         }
     }
 }
+
+/// `NamedTempFile` creates 0600 files on Unix. Item files are read by people
+/// and tools other than the one that created them, so make them group/world
+/// readable like a normal file created by `fs::write`.
+#[cfg(unix)]
+fn make_readable(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o644));
+}
+
+#[cfg(not(unix))]
+fn make_readable(_path: &Path) {}

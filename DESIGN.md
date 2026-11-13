@@ -238,7 +238,7 @@ It rewrites other people's code, so it is careful by default.
 - `tonka show` limits how far back it reads `git log` by default. `--all-history` reads everything.
 - `tonka lint --changed` scans only the changed files unless an item disappeared, in which case it scans for anchors that just became orphaned.
 - A benchmark in CI runs against a generated repo of each size. A cache gets designed only when this budget breaks.
-- Measured with the benchmark, release build on Windows 11, warm cache: 10k files, show 114 ms and lint --changed 244 ms; 100k files, show 670 ms and lint --changed 1.0 s. The benchmark allows 1.5x on Windows for Defender and filesystem overhead. CI runs the same benchmark on Ubuntu with the table's numbers. `git diff` dominates the 100k lint path, so measure before adding work there.
+- Measured with the benchmark, release build on Windows 11, warm cache: 10k files, show 113 ms and lint --changed 243 ms; 100k files, show 663 ms and lint --changed 865 ms (about 1.0 s on slower runs). The benchmark allows 1.5x on Windows for Defender and filesystem overhead. CI runs the same benchmark on Ubuntu with the table's numbers. `git diff` dominates the 100k lint path, so measure before adding work there.
 
 ```text
 cargo run --release -p tonka-core --example perf -- --files 10000

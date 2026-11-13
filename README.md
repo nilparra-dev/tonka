@@ -48,7 +48,7 @@ auth-7f3k done
 Commit trailers plus `git blame` answer it:
 
 ```text
-$ git commit -m "validate webauthn challenge" # with Work: auth-7f3k
+$ git commit -m "validate webauthn challenge" -m "Work: auth-7f3k"
 $ tonka why src/auth/webauthn.ts:42
 auth-7f3k  Passkey login  (done)  4a1b2c3 validate webauthn challenge
 ```

@@ -26,7 +26,7 @@ pub struct Anchor {
     pub path: String,
     /// 1-based line number.
     pub line: u64,
-    /// 1-based byte column where the marker starts.
+    /// 1-based character column where the marker starts.
     pub column: u64,
     /// `TODO`, `FIXME` or `HACK`.
     pub kind: String,
@@ -45,57 +45,77 @@ pub struct Scan {
 }
 
 /// Scans every file under `root` that `.gitignore` and `.ignore` don't
-/// exclude, including hidden files, skipping `.git`, binary files and files
-/// named `TONKA`.
+/// exclude, including hidden files, skipping `.git`, binary files and the
+/// `TONKA` directory.
 pub fn scan(root: &Path) -> Scan {
+    run_walker(WalkBuilder::new(root), root)
+}
+
+/// Scans only the given paths, relative to `root`. Used by `lint --changed`
+/// so a one-file change doesn't walk the whole repository.
+pub fn scan_paths(root: &Path, paths: &[String]) -> Scan {
+    let items_prefix = format!("{FILE_NAME}/");
+    let mut paths = paths.iter().filter(|path| {
+        !path.is_empty() && path.as_str() != FILE_NAME && !path.starts_with(items_prefix.as_str())
+    });
+    let Some(first) = paths.next() else {
+        return Scan::default();
+    };
+    let mut builder = WalkBuilder::new(root.join(first.as_str()));
+    for path in paths {
+        builder.add(root.join(path.as_str()));
+    }
+    run_walker(builder, root)
+}
+
+fn run_walker(mut builder: WalkBuilder, root: &Path) -> Scan {
+    builder
+        .hidden(false)
+        .require_git(false)
+        .filter_entry(|entry| entry.file_name() != ".git" && entry.file_name() != FILE_NAME);
     let matcher = RegexMatcher::new(ANCHOR_PATTERN).expect("the anchor pattern is valid");
     let regex = Regex::new(ANCHOR_PATTERN).expect("the anchor pattern is valid");
     let anchors = Mutex::new(Vec::new());
     let warnings = Mutex::new(Vec::new());
 
-    WalkBuilder::new(root)
-        .hidden(false)
-        .require_git(false)
-        .filter_entry(|entry| entry.file_name() != ".git")
-        .build_parallel()
-        .run(|| {
-            let matcher = matcher.clone();
-            let regex = regex.clone();
-            let anchors = &anchors;
-            let warnings = &warnings;
-            let mut searcher = SearcherBuilder::new()
-                .binary_detection(BinaryDetection::quit(0))
-                .line_number(true)
-                .build();
-            Box::new(move |entry| {
-                let entry = match entry {
-                    Ok(entry) => entry,
-                    Err(err) => {
-                        warnings.lock().unwrap().push(err.to_string());
-                        return WalkState::Continue;
-                    }
-                };
-                let is_file = entry.file_type().is_some_and(|t| t.is_file());
-                if !is_file || entry.file_name() == FILE_NAME {
+    builder.build_parallel().run(|| {
+        let matcher = matcher.clone();
+        let regex = regex.clone();
+        let anchors = &anchors;
+        let warnings = &warnings;
+        let mut searcher = SearcherBuilder::new()
+            .binary_detection(BinaryDetection::quit(0))
+            .line_number(true)
+            .build();
+        Box::new(move |entry| {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(err) => {
+                    warnings.lock().unwrap().push(err.to_string());
                     return WalkState::Continue;
                 }
-                let path = relative_path(root, entry.path());
-                let mut sink = Collector {
-                    regex: &regex,
-                    path: &path,
-                    found: Vec::new(),
-                    binary: false,
-                };
-                match searcher.search_path(&matcher, entry.path(), &mut sink) {
-                    Ok(()) if !sink.binary && !sink.found.is_empty() => {
-                        anchors.lock().unwrap().extend(sink.found);
-                    }
-                    Ok(()) => {}
-                    Err(err) => warnings.lock().unwrap().push(format!("{path}: {err}")),
+            };
+            let is_file = entry.file_type().is_some_and(|t| t.is_file());
+            if !is_file || entry.file_name() == FILE_NAME {
+                return WalkState::Continue;
+            }
+            let path = relative_path(root, entry.path());
+            let mut sink = Collector {
+                regex: &regex,
+                path: &path,
+                found: Vec::new(),
+                binary: false,
+            };
+            match searcher.search_path(&matcher, entry.path(), &mut sink) {
+                Ok(()) if !sink.binary && !sink.found.is_empty() => {
+                    anchors.lock().unwrap().extend(sink.found);
                 }
-                WalkState::Continue
-            })
-        });
+                Ok(()) => {}
+                Err(err) => warnings.lock().unwrap().push(format!("{path}: {err}")),
+            }
+            WalkState::Continue
+        })
+    });
 
     let mut anchors = anchors.into_inner().unwrap();
     anchors.sort_by(|a, b| (&a.path, a.line, a.column).cmp(&(&b.path, b.line, b.column)));
@@ -120,6 +140,10 @@ impl Sink for Collector<'_> {
         let matches: Vec<_> = self.regex.captures_iter(bytes).collect();
         for (i, caps) in matches.iter().enumerate() {
             let whole = caps.get(0).expect("group 0 always exists");
+            let column = String::from_utf8_lossy(&bytes[..whole.start()])
+                .chars()
+                .count() as u64
+                + 1;
             // The text runs until the next anchor on the same line, if any.
             let text_end = matches
                 .get(i + 1)
@@ -132,7 +156,7 @@ impl Sink for Collector<'_> {
             self.found.push(Anchor {
                 path: self.path.to_owned(),
                 line: line_number,
-                column: whole.start() as u64 + 1,
+                column,
                 kind,
                 id,
                 text: anchor_text(&bytes[whole.end()..text_end]),

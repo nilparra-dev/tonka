@@ -2,8 +2,7 @@
 source: crates/tonka-cli/tests/cli.rs
 expression: run.stdout
 ---
-TONKA:3:1: auth-7f3k is out of order, items must be sorted by id
-TONKA:4:1: duplicate id auth-7f3k (first on line 3)
-TONKA:4:1: auth-7f3k is out of order, items must be sorted by id
-TONKA:5:1: cannot parse item: invalid id "not"
+TONKA/broken:1:1: cannot parse item: invalid id "not"
+TONKA/other:1:1: file name "other" does not match id auth-7f3k
+TONKA/other:1:1: duplicate id auth-7f3k (also in TONKA/auth-7f3k)
 src/a.ts:1:4: anchor gone-1234 points to no open item in TONKA

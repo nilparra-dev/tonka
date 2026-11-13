@@ -1,0 +1,5 @@
+---
+source: crates/tonka-cli/tests/why.rs
+expression: run.stdout
+---
+{"schema":1,"path":"src/a.ts","line":1,"commit":{"hash":"ebe61b6","subject":"add line"},"items":[{"id":"auth-7f3k","status":"open","title":"Passkey login"}]}

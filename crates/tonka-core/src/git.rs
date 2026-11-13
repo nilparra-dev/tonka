@@ -19,11 +19,13 @@ pub struct Commit {
     pub work: Vec<String>,
 }
 
-/// One commit's change to a file: the lines it removed and added.
+/// One file's change in one commit: the lines it removed and added.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FileChange {
     pub hash: String,
     pub subject: String,
+    /// Path relative to the git root, with `/` separators.
+    pub path: String,
     pub removed: Vec<String>,
     pub added: Vec<String>,
 }
@@ -38,12 +40,16 @@ pub trait Git {
     fn log(&self, range: Option<&str>, max_count: Option<usize>) -> Result<Vec<Commit>>;
 
     /// Every commit reachable from `HEAD` that changed `path`, newest first,
-    /// with the lines it removed and added. `path` is relative to the
+    /// with the lines it removed and added. When `path` is a directory, each
+    /// changed file produces its own `FileChange`. `path` is relative to the
     /// directory git runs in.
     fn file_history(&self, path: &str, max_count: Option<usize>) -> Result<Vec<FileChange>>;
 
     /// The content of `path` at `rev`, or `None` if it doesn't exist there.
     fn show_file(&self, rev: &str, path: &str) -> Result<Option<String>>;
+
+    /// True if `path` has any commit in the history reachable from `HEAD`.
+    fn path_has_history(&self, path: &str) -> Result<bool>;
 
     /// The short name of the checked-out branch, `None` when detached.
     fn current_branch(&self) -> Result<Option<String>>;
@@ -75,6 +81,13 @@ pub trait Git {
     /// Adds `trailer` (`Key: value`) to the commit message in `file` unless
     /// the same trailer is already there.
     fn add_trailer(&self, file: &Path, trailer: &str) -> Result<()>;
+
+    /// The commit that last touched `line` of `path`, following moves and
+    /// copies. `None` for an uncommitted line.
+    fn blame(&self, path: &str, line: u64) -> Result<Option<String>>;
+
+    /// The commit with this hash, with its `Work:` trailers.
+    fn commit(&self, hash: &str) -> Result<Option<Commit>>;
 }
 
 /// Runs the `git` binary. A missing binary counts as "no repository".
@@ -188,6 +201,18 @@ impl Git for ShellGit {
         self.stdout_if_ok(&["show", &format!("{rev}:./{path}")])
     }
 
+    fn path_has_history(&self, path: &str) -> Result<bool> {
+        if !self.has_head()? {
+            return Ok(false);
+        }
+        let Some(out) =
+            self.stdout_if_ok(&["log", "--max-count=1", "--format=%H", "HEAD", "--", path])?
+        else {
+            return Ok(false);
+        };
+        Ok(!out.trim().is_empty())
+    }
+
     fn current_branch(&self) -> Result<Option<String>> {
         Ok(self
             .stdout_if_ok(&["symbolic-ref", "--quiet", "--short", "HEAD"])?
@@ -264,6 +289,41 @@ impl Git for ShellGit {
         ])
         .map(drop)
     }
+
+    fn blame(&self, path: &str, line: u64) -> Result<Option<String>> {
+        let range = format!("{line},{line}");
+        let out = self.stdout_or_error(&[
+            "blame",
+            "--line-porcelain",
+            "-L",
+            &range,
+            "-M",
+            "-C",
+            "--",
+            path,
+        ])?;
+        let first = out.lines().next().unwrap_or("");
+        let hash = first
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .trim_start_matches('^');
+        if hash.is_empty() || hash.bytes().all(|byte| byte == b'0') {
+            Ok(None)
+        } else {
+            Ok(Some(hash.to_owned()))
+        }
+    }
+
+    fn commit(&self, hash: &str) -> Result<Option<Commit>> {
+        if !self.has_head()? {
+            return Ok(None);
+        }
+        let Some(out) = self.stdout_if_ok(&["log", "-1", LOG_FORMAT, hash, "--"])? else {
+            return Ok(None);
+        };
+        Ok(parse_log(&out).into_iter().next())
+    }
 }
 
 fn parse_log(out: &str) -> Vec<Commit> {
@@ -293,29 +353,64 @@ fn parse_log(out: &str) -> Vec<Commit> {
 }
 
 fn parse_file_history(out: &str) -> Vec<FileChange> {
-    out.split('\x1e')
-        .filter_map(|record| {
-            let (header, diff) = record.split_once('\n').unwrap_or((record, ""));
-            let (hash, subject) = header.split_once('\x1f')?;
-            let mut change = FileChange {
-                hash: hash.trim().to_owned(),
-                subject: subject.to_owned(),
-                ..FileChange::default()
-            };
-            for line in diff.lines() {
-                let line = line.strip_suffix('\r').unwrap_or(line);
-                if line.starts_with("---") || line.starts_with("+++") {
-                    continue;
+    let mut changes = Vec::new();
+    for record in out.split('\x1e').filter(|record| !record.is_empty()) {
+        let mut lines = record.lines();
+        let header = lines.next().unwrap_or("");
+        let Some((hash, subject)) = header.split_once('\x1f') else {
+            continue;
+        };
+        let mut current: Option<FileChange> = None;
+        for line in lines {
+            if let Some(rest) = line.strip_prefix("diff --git ") {
+                flush_change(&mut current, &mut changes);
+                current = Some(FileChange {
+                    hash: hash.trim().to_owned(),
+                    subject: subject.to_owned(),
+                    path: diff_path(rest).unwrap_or_default(),
+                    ..FileChange::default()
+                });
+            } else if let Some(path) = line.strip_prefix("+++ ") {
+                if let Some(change) = &mut current {
+                    let path = path.trim_end_matches('\t');
+                    if let Some(path) = path.strip_prefix("b/") {
+                        change.path = path.to_owned();
+                    }
                 }
-                if let Some(text) = line.strip_prefix('-') {
-                    change.removed.push(text.to_owned());
-                } else if let Some(text) = line.strip_prefix('+') {
-                    change.added.push(text.to_owned());
-                }
+            } else if line.starts_with("---") {
+                continue;
+            } else if let Some(text) = line.strip_prefix('-')
+                && let Some(change) = &mut current
+            {
+                change.removed.push(text.to_owned());
+            } else if let Some(text) = line.strip_prefix('+')
+                && let Some(change) = &mut current
+            {
+                change.added.push(text.to_owned());
             }
-            Some(change)
-        })
-        .collect()
+        }
+        flush_change(&mut current, &mut changes);
+    }
+    changes
+}
+
+fn flush_change(current: &mut Option<FileChange>, changes: &mut Vec<FileChange>) {
+    if let Some(change) = current.take()
+        && (!change.removed.is_empty() || !change.added.is_empty())
+    {
+        changes.push(change);
+    }
+}
+
+/// The `b/` path from a `diff --git a/... b/...` line.
+fn diff_path(rest: &str) -> Option<String> {
+    let path = rest.split_whitespace().nth(1)?;
+    Some(
+        path.strip_prefix("b/")
+            .unwrap_or(path)
+            .trim_matches('"')
+            .to_owned(),
+    )
 }
 
 #[cfg(test)]
@@ -346,26 +441,51 @@ mod tests {
 
     #[test]
     fn parses_file_history() {
-        let out = "\x1eb2\x1fclose bill\n\ndiff --git a/TONKA b/TONKA\nindex 1..2 100644\n\
-                   --- a/TONKA\n+++ b/TONKA\n@@ -3 +2,0 @@\n-bill-2m9q  PDF invoices\r\n\
-                   \x1ea1\x1fadd\n\ndiff --git a/TONKA b/TONKA\nnew file mode 100644\n\
-                   --- /dev/null\n+++ b/TONKA\n@@ -0,0 +1,2 @@\n+# tonka 1\n+bill-2m9q  PDF invoices\n";
+        let out = "\x1eb2\x1fclose bill\n\n\
+                   diff --git a/TONKA/bill-2m9q b/TONKA/bill-2m9q\n\
+                   deleted file mode 100644\n\
+                   --- a/TONKA/bill-2m9q\n\
+                   +++ /dev/null\n\
+                   @@ -1 +0,0 @@\n\
+                   -bill-2m9q  PDF invoices\r\n\
+                   \x1ea1\x1fadd two\n\n\
+                   diff --git a/TONKA/auth-7f3k b/TONKA/auth-7f3k\n\
+                   new file mode 100644\n\
+                   --- /dev/null\n\
+                   +++ b/TONKA/auth-7f3k\n\
+                   @@ -0,0 +1,2 @@\n\
+                   +auth-7f3k  Passkey\n\
+                   +bill-2m9q  PDF invoices\n";
         assert_eq!(
             parse_file_history(out),
             [
                 FileChange {
                     hash: "b2".into(),
                     subject: "close bill".into(),
+                    path: "TONKA/bill-2m9q".into(),
                     removed: vec!["bill-2m9q  PDF invoices".into()],
                     added: vec![],
                 },
                 FileChange {
                     hash: "a1".into(),
-                    subject: "add".into(),
+                    subject: "add two".into(),
+                    path: "TONKA/auth-7f3k".into(),
                     removed: vec![],
-                    added: vec!["# tonka 1".into(), "bill-2m9q  PDF invoices".into()],
+                    added: vec![
+                        "auth-7f3k  Passkey".into(),
+                        "bill-2m9q  PDF invoices".into()
+                    ],
                 },
             ]
         );
+    }
+
+    #[test]
+    fn reads_a_path_from_a_diff_header() {
+        assert_eq!(
+            diff_path("a/TONKA/auth-7f3k b/TONKA/auth-7f3k").as_deref(),
+            Some("TONKA/auth-7f3k")
+        );
+        assert_eq!(diff_path("a/x b/y").as_deref(), Some("y"));
     }
 }

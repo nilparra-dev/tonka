@@ -577,7 +577,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "tonka-cli"
+name = "tonka"
 version = "0.1.0"
 dependencies = [
  "clap",

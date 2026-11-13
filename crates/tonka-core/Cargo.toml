@@ -1,15 +1,17 @@
 [package]
 name = "tonka-core"
-description = "Library behind the tonka CLI: items file, anchor scanner, IDs, lint rules and git access."
+description = "Library behind the tonka CLI: items directory, anchor scanner, IDs, lint rules and git access."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 
 [dependencies]
 grep-regex.workspace = true
 grep-searcher.workspace = true
 ignore.workspace = true
 regex.workspace = true
+tempfile.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

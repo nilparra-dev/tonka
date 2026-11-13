@@ -2,4 +2,4 @@
 source: crates/tonka-cli/tests/daily.rs
 expression: run.stdout
 ---
-{"schema":1,"items":[{"id":"bill-2m9q","status":"done","title":"PDF invoices","owners":["ana","nil"],"description":null,"commit":"5483842"}]}
+{"schema":1,"items":[{"id":"bill-2m9q","status":"done","title":"PDF invoices","owners":["ana","nil"],"description":null,"commit":"f655cb3"}]}

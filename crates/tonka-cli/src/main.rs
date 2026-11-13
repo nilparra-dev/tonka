@@ -6,19 +6,21 @@ mod output;
 use std::collections::HashSet;
 use std::env;
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use tonka_core::Error;
 use tonka_core::changes;
-use tonka_core::git::{Git, ShellGit};
+use tonka_core::git::{Commit, Git, ShellGit};
 use tonka_core::history::{DEFAULT_HISTORY, ItemsHistory};
 use tonka_core::hook;
-use tonka_core::id::Id;
-use tonka_core::lint;
+use tonka_core::id::{Id, normalize_area};
+use tonka_core::items::FILE_NAME;
+use tonka_core::lint::{self, Problem};
 use tonka_core::list;
 use tonka_core::show;
+use tonka_core::why;
 use tonka_core::workspace::{Closed, Workspace};
 
 /// Exit code when `lint` finds problems.
@@ -48,7 +50,8 @@ enum Command {
     New {
         /// One-line title.
         title: String,
-        /// Area prefix for the ID. Defaults to the folder you are in.
+        /// Area prefix for the ID. Defaults to the folder you are in, then to
+        /// the repository name.
         #[arg(long)]
         area: Option<String>,
         /// Owner, with or without `@`. Repeat for several.
@@ -74,9 +77,14 @@ enum Command {
         #[arg(long)]
         all_history: bool,
     },
+    /// Follow git blame and the Work: trailer back to the item behind a line.
+    Why {
+        /// `file:line`, relative to the repo root or absolute.
+        location: String,
+    },
     /// Close an item. Fails while anchors still point to it.
     Done { id: String },
-    /// Check anchors, the items file and trailers. Exits with 1 on problems.
+    /// Check anchors, the items directory and trailers. Exits with 1 on problems.
     Lint {
         /// Only check lines and commits that differ from the default branch.
         #[arg(long)]
@@ -155,11 +163,15 @@ fn run(cli: Cli) -> Result<ExitCode, Error> {
         } => {
             let area = match area {
                 Some(area) => area,
-                None => workspace.area_for(&cwd).ok_or_else(|| {
-                    Error::Invalid(
-                        "cannot tell the area from the current directory, pass --area".into(),
-                    )
-                })?,
+                None => workspace
+                    .area_for(&cwd)
+                    .or_else(|| {
+                        workspace
+                            .root()
+                            .file_name()
+                            .and_then(|name| normalize_area(&name.to_string_lossy()))
+                    })
+                    .unwrap_or_else(|| "misc".to_owned()),
             };
             let item =
                 workspace.create_item(&git, &area, &title, &owner, description.as_deref())?;
@@ -188,12 +200,25 @@ fn run(cli: Cli) -> Result<ExitCode, Error> {
                 .ok_or_else(|| Error::Invalid(format!("no item {id}")))?;
             emit(&output::show(&report, json));
         }
+        Command::Why { location } => {
+            let (path, line) = parse_location(&location, workspace.root())?;
+            let items = workspace.load_items()?;
+            let report = why::trace(&git, items.as_ref(), &path, line)?;
+            emit(&output::why(&report, json));
+        }
         Command::Done { id } => {
             let id = parse_id(&id)?;
             match workspace.close_item(&id)? {
                 Closed::Closed(item) => emit(&output::done(&item, json)),
                 Closed::AnchorsLeft(anchors) => {
                     eprint!("{}", output::anchors_left(&id, &anchors));
+                    return Ok(ExitCode::from(EXIT_ERROR));
+                }
+                Closed::Warnings(warnings) => {
+                    eprintln!("tonka: cannot close {id}, the scan could not read every file:");
+                    for warning in warnings {
+                        eprintln!("tonka: warning: {warning}");
+                    }
                     return Ok(ExitCode::from(EXIT_ERROR));
                 }
             }
@@ -238,24 +263,39 @@ fn run_lint(
     json: bool,
 ) -> Result<ExitCode, Error> {
     let items = workspace.load_items()?;
-    let scan = workspace.scan();
-    warn(&scan.warnings);
-    let mut problems = lint::lint(items.as_ref(), &scan.anchors);
-
-    let commits = if changed {
-        let base = changes::resolve_base(git, base)?;
-        let (merge_base, changed_lines) = changes::changed_since(git, &base)?;
-        problems = lint::only_changed(problems, &changed_lines);
-        git.log(Some(&format!("{merge_base}..HEAD")), None)?
-    } else {
-        git.log(None, (!all_history).then_some(DEFAULT_HISTORY))?
-    };
-    let mut known: HashSet<Id> = items
+    let current_open: HashSet<Id> = items
         .iter()
-        .flat_map(|file| file.items())
+        .flat_map(|items| items.items())
         .map(|(_, item)| item.id.clone())
         .collect();
-    known.extend(ItemsHistory::read(git, None)?.ever_added());
+
+    let (mut problems, commits, known) = if changed {
+        let base = changes::resolve_base(git, base)?;
+        let (merge_base, changed_lines) = changes::changed_since(git, &base)?;
+        let base_open = changes::open_ids_with_removed(&current_open, &changed_lines);
+        // Scanning every file is only needed when an item disappeared and its
+        // anchors could be anywhere. For normal changes, scan the diff only.
+        let scan = if base_open.difference(&current_open).next().is_some() {
+            workspace.scan()
+        } else {
+            workspace.scan_paths(&changed_lines.paths())
+        };
+        let mut problems = lint::lint(items.as_ref(), &scan.anchors);
+        add_scan_warnings(&mut problems, &scan.warnings);
+        problems = lint::only_changed(problems, &changed_lines, &base_open, &current_open);
+        let commits = git.log(Some(&format!("{merge_base}..HEAD")), None)?;
+        let known = known_for_changed(git, &current_open, &base_open, &commits)?;
+        (problems, commits, known)
+    } else {
+        let scan = workspace.scan();
+        let mut problems = lint::lint(items.as_ref(), &scan.anchors);
+        add_scan_warnings(&mut problems, &scan.warnings);
+        let commits = git.log(None, (!all_history).then_some(DEFAULT_HISTORY))?;
+        let mut known = current_open.clone();
+        known.extend(ItemsHistory::read(git, None)?.ever_added());
+        (problems, commits, known)
+    };
+
     problems.extend(lint::lint_trailers(&commits, &known));
 
     let text = match (json, format) {
@@ -274,6 +314,45 @@ fn run_lint(
     };
     eprintln!("tonka: {} {noun}", problems.len());
     Ok(ExitCode::from(EXIT_PROBLEMS))
+}
+
+fn add_scan_warnings(problems: &mut Vec<Problem>, warnings: &[String]) {
+    for warning in warnings {
+        problems.push(Problem {
+            path: FILE_NAME.to_owned(),
+            line: 0,
+            column: 0,
+            rule: lint::rule::SCAN_WARNING,
+            id: None,
+            message: warning.clone(),
+        });
+    }
+}
+
+/// The IDs a trailer in the changed commits may point to. Starts with the IDs
+/// open now and at the base, then checks only the trailer IDs that are still
+/// unknown. This avoids reading the whole items history on every PR.
+fn known_for_changed(
+    git: &dyn Git,
+    current: &HashSet<Id>,
+    base: &HashSet<Id>,
+    commits: &[Commit],
+) -> Result<HashSet<Id>, Error> {
+    let mut known = current.clone();
+    known.extend(base.iter().cloned());
+    for commit in commits {
+        for value in &commit.work {
+            let Some(id) = Id::parse(value) else {
+                continue;
+            };
+            if !known.contains(&id)
+                && git.path_has_history(&format!("{FILE_NAME}/{}", id.as_str()))?
+            {
+                known.insert(id);
+            }
+        }
+    }
+    Ok(known)
 }
 
 /// `tonka help agents` prints the agent guide. Anything else is passed to
@@ -297,6 +376,28 @@ fn help(topic: &[String]) -> ExitCode {
 
 fn parse_id(text: &str) -> Result<Id, Error> {
     Id::parse(text).ok_or_else(|| Error::Invalid(format!("invalid id {text:?}")))
+}
+
+/// Splits `file:line` and returns a path relative to `root` when possible.
+fn parse_location(text: &str, root: &Path) -> Result<(String, u64), Error> {
+    let (path, line) = text
+        .rsplit_once(':')
+        .ok_or_else(|| Error::Invalid(format!("expected file:line, got {text:?}")))?;
+    let line: u64 = line
+        .parse()
+        .map_err(|_| Error::Invalid(format!("invalid line number {line:?}")))?;
+    if line == 0 {
+        return Err(Error::Invalid("line numbers start at 1".into()));
+    }
+    let path = path.replace('\\', "/");
+    let path = path.strip_prefix("./").unwrap_or(&path);
+    let path = Path::new(path);
+    let relative = if path.is_absolute() {
+        path.strip_prefix(root).unwrap_or(path)
+    } else {
+        path
+    };
+    Ok((relative.to_string_lossy().replace('\\', "/"), line))
 }
 
 /// Writes data to stdout. A closed pipe (`tonka lint | head`) is not an error.

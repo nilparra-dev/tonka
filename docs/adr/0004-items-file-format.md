@@ -1,7 +1,10 @@
 # ADR-0004: One line per open item, sorted by ID, closed items deleted
 
-Status: proposed
+Status: superseded by [ADR-0007](0007-one-file-per-item.md)
 Date: 2026-11-11
+
+> Superseded. A single sorted file conflicts when two branches touch adjacent
+> items, even if they change different items. ADR-0007 keeps one file per item.
 
 ## Context
 

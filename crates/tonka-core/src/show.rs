@@ -1,20 +1,20 @@
-//! `tonka show`: the full state of one item, computed from the items file,
-//! the anchors and git history.
+//! `tonka show`: the full state of one item, computed from the items
+//! directory, the anchors and git history.
 
 use crate::Result;
 use crate::git::{Commit, Git};
 use crate::history::ItemsHistory;
 use crate::id::Id;
-use crate::items::{Item, ItemsFile};
+use crate::items::{Item, Items};
 use crate::scan::Anchor;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
-    /// In the items file.
+    /// In the items directory.
     Open,
-    /// Not in the items file, but found in its git history.
+    /// Not in the items directory, but found in its git history.
     Done,
-    /// Not in the items file or its history, but anchors or commits use it.
+    /// Not in the items directory or its history, but anchors or commits use it.
     Unknown,
 }
 
@@ -41,11 +41,11 @@ pub struct Report {
 
 /// Builds the report for `id`, or `None` if nothing anywhere mentions it.
 /// `history` limits how many commits are read for trailers, `None` reads all
-/// of them. The items file history is always read in full, since it is short
-/// and a closed item can be old.
+/// of them. The items directory history is always read in full, since it is
+/// short and a closed item can be old.
 pub fn build(
     id: &Id,
-    items: Option<&ItemsFile>,
+    items: Option<&Items>,
     anchors: &[Anchor],
     git: &dyn Git,
     history: Option<usize>,
@@ -57,7 +57,7 @@ pub fn build(
         .filter(|c| c.work.iter().any(|w| w == id.as_str()))
         .collect();
 
-    let (status, item) = match items.and_then(|file| file.get(id)) {
+    let (status, item) = match items.and_then(|items| items.get(id)) {
         Some(item) => (Status::Open, Some(item.clone())),
         None => match ItemsHistory::read(git, None)?.closed_item(id) {
             Some(closed) => (Status::Done, Some(closed.item)),
@@ -82,6 +82,7 @@ mod tests {
     use super::*;
     use crate::fake::FakeGit;
     use crate::git::FileChange;
+    use crate::items::{Header, Items, StoredItem, parse_item_line};
 
     fn commit(hash: &str, work: &[&str]) -> Commit {
         Commit {
@@ -93,6 +94,20 @@ mod tests {
 
     fn id(s: &str) -> Id {
         Id::parse(s).unwrap()
+    }
+
+    fn items(lines: &[&str]) -> Items {
+        let items = lines
+            .iter()
+            .map(|line| {
+                let item = parse_item_line(line).unwrap();
+                StoredItem {
+                    file: item.id.to_string(),
+                    item,
+                }
+            })
+            .collect();
+        Items::from_parts(Header::Current, items, Vec::new())
     }
 
     fn anchor(path: &str, id_text: &str) -> Anchor {
@@ -116,7 +131,7 @@ mod tests {
             ],
             ..FakeGit::default()
         };
-        let items = ItemsFile::parse("# tonka 1\nauth-7f3k  Passkey login\n");
+        let items = items(&["auth-7f3k  Passkey login"]);
         let anchors = [anchor("a.ts", "auth-7f3k"), anchor("b.ts", "bill-2m9q")];
         let report = build(&id("auth-7f3k"), Some(&items), &anchors, &git, None)
             .unwrap()
@@ -134,7 +149,7 @@ mod tests {
             commits: vec![commit("c2", &[]), commit("c1", &["auth-7f3k"])],
             ..FakeGit::default()
         };
-        let items = ItemsFile::parse("# tonka 1\nauth-7f3k  Passkey login\n");
+        let items = items(&["auth-7f3k  Passkey login"]);
         let report = build(&id("auth-7f3k"), Some(&items), &[], &git, Some(1))
             .unwrap()
             .unwrap();
@@ -146,12 +161,13 @@ mod tests {
         let git = FakeGit {
             items_history: vec![FileChange {
                 hash: "c1".into(),
+                path: "TONKA/bill-2m9q".into(),
                 removed: vec!["bill-2m9q  PDF invoices".into()],
                 ..FileChange::default()
             }],
             ..FakeGit::default()
         };
-        let items = ItemsFile::parse("# tonka 1\n");
+        let items = items(&[]);
         let report = build(&id("bill-2m9q"), Some(&items), &[], &git, None)
             .unwrap()
             .unwrap();

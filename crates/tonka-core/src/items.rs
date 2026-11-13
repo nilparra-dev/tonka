@@ -1,14 +1,15 @@
-//! The items file, `TONKA`, at the repo root. See ADR-0004.
+//! The items directory, `TONKA/`, at the repo root. See ADR-0007.
 //!
 //! ```text
-//! # tonka 1
-//! auth-7f3k  Passkey login  @nil  | Store WebAuthn credentials per user.
-//! bill-2m9q  PDF invoices
+//! TONKA/
+//!   README              # tonka 2
+//!   auth-7f3k           Passkey login  @nil  | Store WebAuthn credentials per user.
+//!   bill-2m9q           PDF invoices
 //! ```
 //!
-//! One line per open item, sorted by ID. Lines that are not touched are kept
-//! byte for byte, including their line endings, so parsing and printing gives
-//! back the same text and edits produce minimal diffs.
+//! One file per open item. The file name is the item ID. Deleting the file
+//! closes the item; git keeps the history. Different items are different
+//! paths, so two branches that add or close different items merge cleanly.
 
 use std::fmt;
 
@@ -16,8 +17,14 @@ use crate::id::Id;
 use crate::{Error, Result};
 
 pub const FILE_NAME: &str = "TONKA";
-pub const VERSION: u32 = 1;
-pub const HEADER: &str = "# tonka 1";
+pub const README_NAME: &str = "README";
+pub const VERSION: u32 = 2;
+pub const HEADER: &str = "# tonka 2";
+pub const README_CONTENT: &str = "\
+# tonka 2
+
+One file per open item, named by its id. Delete a file to close its item.
+";
 
 const HEADER_PREFIX: &str = "# tonka ";
 const DESCRIPTION_SEPARATOR: &str = " | ";
@@ -69,7 +76,7 @@ impl Item {
         })
     }
 
-    /// The item as one line of the items file, without a line ending.
+    /// The item as one line, the content of its file, without a line ending.
     pub fn to_line(&self) -> String {
         let mut line = format!("{}  {}", self.id, self.title);
         if !self.owners.is_empty() {
@@ -135,6 +142,19 @@ pub fn parse_item_line(text: &str) -> std::result::Result<Item, String> {
     })
 }
 
+/// Parses the content of one item file. The file must contain exactly one
+/// non-empty line; blank lines are tolerated for editors that add a trailing
+/// newline, but two item lines are not.
+pub fn parse_item_file(content: &str) -> std::result::Result<Item, String> {
+    let content = content.strip_prefix(BOM).unwrap_or(content);
+    let mut lines = content.lines().filter(|line| !line.trim().is_empty());
+    let first = lines.next().ok_or("the item file is empty")?;
+    if lines.next().is_some() {
+        return Err("an item file must contain one line".into());
+    }
+    parse_item_line(first)
+}
+
 /// Splits `Passkey login  @nil @ana` into the title and owners. Owners are the
 /// last segment after two or more spaces, and only if every token in it starts
 /// with `@`. That keeps titles like `Email @mentions` intact.
@@ -183,7 +203,7 @@ fn collapse_whitespace(s: &str) -> String {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Header {
-    /// `# tonka 1`
+    /// `# tonka 2`
     Current,
     /// The first line is not a version header.
     Missing,
@@ -191,194 +211,131 @@ pub enum Header {
     Unsupported(String),
 }
 
-#[derive(Clone, Debug)]
-enum Kind {
-    Header,
-    Item(Item),
-    Blank,
-    Invalid(String),
+/// Reads the version from the first line of `TONKA/README`.
+pub fn parse_header(content: &str) -> Header {
+    let content = content.strip_prefix(BOM).unwrap_or(content);
+    let first = content.lines().next().unwrap_or("");
+    match first.trim_end().strip_prefix(HEADER_PREFIX) {
+        Some(version) if version.trim() == VERSION.to_string() => Header::Current,
+        Some(version) => Header::Unsupported(version.trim().to_owned()),
+        None => Header::Missing,
+    }
 }
 
-#[derive(Clone, Debug)]
-struct Line {
-    text: String,
-    eol: &'static str,
-    kind: Kind,
+/// One item and the file it was read from. The file name is normally the ID;
+/// lint reports the cases where it is not.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredItem {
+    pub file: String,
+    pub item: Item,
 }
 
-/// A parsed items file that remembers its exact text.
+/// A file in `TONKA/` that could not be parsed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InvalidFile {
+    pub file: String,
+    pub reason: String,
+}
+
+/// The items directory as loaded from disk. Kept in memory for one command.
 #[derive(Clone, Debug)]
-pub struct ItemsFile {
+pub struct Items {
     header: Header,
-    bom: bool,
-    lines: Vec<Line>,
+    items: Vec<StoredItem>,
+    invalid: Vec<InvalidFile>,
 }
 
-impl ItemsFile {
-    /// A new file with only the version header.
-    pub fn empty() -> ItemsFile {
-        ItemsFile {
+impl Items {
+    /// An empty collection with the current header.
+    pub fn empty() -> Items {
+        Items {
             header: Header::Current,
-            bom: false,
-            lines: vec![Line {
-                text: HEADER.to_owned(),
-                eol: "\n",
-                kind: Kind::Header,
-            }],
+            items: Vec::new(),
+            invalid: Vec::new(),
         }
     }
 
-    /// Parses the file. Never fails: lines that don't parse are kept and
-    /// reported by `invalid_lines`, a bad header by `header`.
-    pub fn parse(content: &str) -> ItemsFile {
-        let (bom, content) = match content.strip_prefix(BOM) {
-            Some(rest) => (true, rest),
-            None => (false, content),
-        };
-        let mut header = Header::Missing;
-        let mut lines = Vec::new();
-        for (index, (text, eol)) in split_lines(content).into_iter().enumerate() {
-            let kind = match text.trim_end().strip_prefix(HEADER_PREFIX) {
-                Some(version) if index == 0 => {
-                    let version = version.trim();
-                    header = if version == VERSION.to_string() {
-                        Header::Current
-                    } else {
-                        Header::Unsupported(version.to_owned())
-                    };
-                    Kind::Header
-                }
-                _ if text.trim().is_empty() => Kind::Blank,
-                _ => match parse_item_line(text) {
-                    Ok(item) => Kind::Item(item),
-                    Err(reason) => Kind::Invalid(reason),
-                },
-            };
-            lines.push(Line {
-                text: text.to_owned(),
-                eol,
-                kind,
-            });
+    /// Builds a collection from already parsed parts. Used by the workspace
+    /// and by tests.
+    pub fn from_parts(
+        header: Header,
+        mut items: Vec<StoredItem>,
+        invalid: Vec<InvalidFile>,
+    ) -> Items {
+        items.sort_by(|a, b| a.item.id.cmp(&b.item.id));
+        Items {
+            header,
+            items,
+            invalid,
         }
-        ItemsFile { header, bom, lines }
     }
 
     pub fn header(&self) -> &Header {
         &self.header
     }
 
-    /// Items with their 1-based line numbers, in file order.
-    pub fn items(&self) -> impl Iterator<Item = (usize, &Item)> {
-        self.lines
+    /// Items with their file names, sorted by ID.
+    pub fn items(&self) -> impl Iterator<Item = (&str, &Item)> {
+        self.items
             .iter()
-            .enumerate()
-            .filter_map(|(i, line)| match &line.kind {
-                Kind::Item(item) => Some((i + 1, item)),
-                _ => None,
-            })
+            .map(|stored| (stored.file.as_str(), &stored.item))
     }
 
-    /// Lines that don't parse, with 1-based line numbers and the reason.
-    pub fn invalid_lines(&self) -> impl Iterator<Item = (usize, &str)> {
-        self.lines
+    pub fn stored(&self) -> impl Iterator<Item = &StoredItem> {
+        self.items.iter()
+    }
+
+    /// Files that don't parse, with their names and reasons.
+    pub fn invalid_files(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.invalid
             .iter()
-            .enumerate()
-            .filter_map(|(i, line)| match &line.kind {
-                Kind::Invalid(reason) => Some((i + 1, reason.as_str())),
-                _ => None,
-            })
+            .map(|invalid| (invalid.file.as_str(), invalid.reason.as_str()))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty() && self.invalid.is_empty()
     }
 
     /// The first item with this ID.
     pub fn get(&self, id: &Id) -> Option<&Item> {
-        self.items()
-            .map(|(_, item)| item)
-            .find(|item| &item.id == id)
+        self.get_stored(id).map(|stored| &stored.item)
     }
 
-    /// Inserts an item before the first item with a greater ID, so a sorted
-    /// file stays sorted. Other lines are not touched.
+    pub fn get_stored(&self, id: &Id) -> Option<&StoredItem> {
+        self.items.iter().find(|stored| &stored.item.id == id)
+    }
+
+    pub fn contains(&self, id: &Id) -> bool {
+        self.get(id).is_some()
+    }
+
+    /// Inserts an item, replacing one with the same ID. Used by tests and by
+    /// callers that keep an in-memory snapshot.
     pub fn insert(&mut self, item: Item) {
-        let eol = self
-            .lines
-            .iter()
-            .map(|l| l.eol)
-            .find(|eol| !eol.is_empty())
-            .unwrap_or("\n");
-        let position = self
-            .lines
-            .iter()
-            .position(|l| matches!(&l.kind, Kind::Item(other) if other.id > item.id))
-            .unwrap_or_else(|| {
-                self.lines
-                    .iter()
-                    .rposition(|l| !matches!(l.kind, Kind::Blank))
-                    .map_or(0, |i| i + 1)
-            });
-        if let Some(previous) = position.checked_sub(1).map(|i| &mut self.lines[i])
-            && previous.eol.is_empty()
+        let stored = StoredItem {
+            file: item.id.to_string(),
+            item,
+        };
+        match self
+            .items
+            .binary_search_by(|other| other.item.id.cmp(&stored.item.id))
         {
-            previous.eol = eol;
+            Ok(index) => self.items[index] = stored,
+            Err(index) => self.items.insert(index, stored),
         }
-        self.lines.insert(
-            position,
-            Line {
-                text: item.to_line(),
-                eol,
-                kind: Kind::Item(item),
-            },
-        );
     }
 
-    /// Removes every line with this ID and returns the first removed item.
+    /// Removes the item with this ID and returns it.
     pub fn remove(&mut self, id: &Id) -> Option<Item> {
-        let mut removed = None;
-        self.lines.retain(|line| match &line.kind {
-            Kind::Item(item) if &item.id == id => {
-                removed.get_or_insert_with(|| item.clone());
-                false
-            }
-            _ => true,
-        });
-        removed
+        let index = self.items.iter().position(|stored| &stored.item.id == id)?;
+        Some(self.items.remove(index).item)
     }
 }
 
-impl fmt::Display for ItemsFile {
+impl fmt::Display for Item {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.bom {
-            write!(f, "{BOM}")?;
-        }
-        for line in &self.lines {
-            f.write_str(&line.text)?;
-            f.write_str(line.eol)?;
-        }
-        Ok(())
+        f.write_str(&self.to_line())
     }
-}
-
-/// Splits text into lines and their endings (`"\n"`, `"\r\n"` or `""` for a
-/// last line without one).
-fn split_lines(content: &str) -> Vec<(&str, &'static str)> {
-    let mut lines = Vec::new();
-    let mut rest = content;
-    while !rest.is_empty() {
-        match rest.find('\n') {
-            Some(i) => {
-                let (text, eol) = match rest[..i].strip_suffix('\r') {
-                    Some(text) => (text, "\r\n"),
-                    None => (&rest[..i], "\n"),
-                };
-                lines.push((text, eol));
-                rest = &rest[i + 1..];
-            }
-            None => {
-                lines.push((rest, ""));
-                rest = "";
-            }
-        }
-    }
-    lines
 }
 
 #[cfg(test)]
@@ -387,6 +344,10 @@ mod tests {
 
     fn id(s: &str) -> Id {
         Id::parse(s).unwrap()
+    }
+
+    fn item(s: &str) -> Item {
+        parse_item_line(s).unwrap()
     }
 
     #[test]
@@ -465,78 +426,71 @@ mod tests {
     }
 
     #[test]
-    fn round_trips_any_text() {
-        for text in [
-            "",
-            "# tonka 1\n",
-            "# tonka 1\nauth-7f3k  Passkey login  @nil  | Desc.\nbill-2m9q  PDF invoices\n",
-            "\u{feff}# tonka 1\r\nauth-7f3k  Passkey\r\n\r\nnot an item\r\nbill-2m9q  PDF",
-            "auth-7f3k   three spaces  kept\n\n\n",
-        ] {
-            assert_eq!(ItemsFile::parse(text).to_string(), text);
-        }
+    fn parses_item_files() {
+        assert_eq!(
+            parse_item_file("# not a header").unwrap_err(),
+            "comments are not allowed"
+        );
+        assert_eq!(
+            parse_item_file("auth-7f3k  Passkey\n").unwrap().title,
+            "Passkey"
+        );
+        assert_eq!(
+            parse_item_file("\u{feff}auth-7f3k  Passkey\r\n")
+                .unwrap()
+                .id,
+            id("auth-7f3k")
+        );
+        assert_eq!(
+            parse_item_file("\n\n").unwrap_err(),
+            "the item file is empty"
+        );
+        assert_eq!(
+            parse_item_file("auth-7f3k  One\nbill-2m9q  Two\n").unwrap_err(),
+            "an item file must contain one line"
+        );
     }
 
     #[test]
     fn reads_header() {
-        assert_eq!(ItemsFile::parse("# tonka 1\n").header(), &Header::Current);
-        assert_eq!(
-            ItemsFile::parse("# tonka 2\n").header(),
-            &Header::Unsupported("2".into())
+        assert_eq!(parse_header("# tonka 2\n"), Header::Current);
+        assert_eq!(parse_header("# tonka 3\n"), Header::Unsupported("3".into()));
+        assert_eq!(parse_header(""), Header::Missing);
+        assert_eq!(parse_header("auth-7f3k  Passkey\n"), Header::Missing);
+    }
+
+    #[test]
+    fn items_are_sorted_and_removable() {
+        let mut items = Items::empty();
+        items.insert(item("bill-2m9q  B"));
+        items.insert(item("auth-7f3k  A"));
+        items.insert(item("auth-zzzz  C"));
+        let ids: Vec<_> = items.items().map(|(_, item)| item.id.to_string()).collect();
+        assert_eq!(ids, ["auth-7f3k", "auth-zzzz", "bill-2m9q"]);
+        assert_eq!(items.get(&id("auth-zzzz")).unwrap().title, "C");
+        assert_eq!(items.remove(&id("auth-7f3k")).unwrap().title, "A");
+        assert!(items.get(&id("auth-7f3k")).is_none());
+        assert!(!items.is_empty());
+    }
+
+    #[test]
+    fn keeps_invalid_files() {
+        let items = Items::from_parts(
+            Header::Missing,
+            vec![StoredItem {
+                file: "auth-7f3k".into(),
+                item: item("auth-7f3k  A"),
+            }],
+            vec![InvalidFile {
+                file: "broken".into(),
+                reason: "invalid id".into(),
+            }],
         );
-        assert_eq!(ItemsFile::parse("").header(), &Header::Missing);
-        let file = ItemsFile::parse("auth-7f3k  Passkey\n");
-        assert_eq!(file.header(), &Header::Missing);
-        assert_eq!(file.items().count(), 1);
-    }
-
-    #[test]
-    fn reports_invalid_lines() {
-        let file = ItemsFile::parse("# tonka 1\nauth-7f3k  ok\nbroken\n\n");
-        let invalid: Vec<_> = file.invalid_lines().collect();
-        assert_eq!(invalid, [(3, "invalid id \"broken\"")]);
-        assert_eq!(file.items().map(|(n, _)| n).collect::<Vec<_>>(), [2]);
-    }
-
-    #[test]
-    fn insert_keeps_order_and_other_lines() {
-        let mut file = ItemsFile::parse("# tonka 1\nauth-7f3k  A   odd spacing\nbill-2m9q  B\n");
-        file.insert(Item::new(id("auth-zzzz"), "C", &[], None).unwrap());
-        file.insert(Item::new(id("api-0000"), "D", &[], None).unwrap());
-        file.insert(Item::new(id("web-0000"), "E", &[], None).unwrap());
+        assert_eq!(items.header(), &Header::Missing);
+        assert_eq!(items.items().count(), 1);
         assert_eq!(
-            file.to_string(),
-            "# tonka 1\napi-0000  D\nauth-7f3k  A   odd spacing\nauth-zzzz  C\nbill-2m9q  B\nweb-0000  E\n"
+            items.invalid_files().collect::<Vec<_>>(),
+            [("broken", "invalid id")]
         );
-    }
-
-    #[test]
-    fn insert_matches_line_endings() {
-        let mut file = ItemsFile::parse("# tonka 1\r\nauth-7f3k  A");
-        file.insert(Item::new(id("bill-0000"), "B", &[], None).unwrap());
-        assert_eq!(
-            file.to_string(),
-            "# tonka 1\r\nauth-7f3k  A\r\nbill-0000  B\r\n"
-        );
-    }
-
-    #[test]
-    fn insert_before_trailing_blank_lines() {
-        let mut file = ItemsFile::empty();
-        file.insert(Item::new(id("auth-0000"), "A", &[], None).unwrap());
-        assert_eq!(file.to_string(), "# tonka 1\nauth-0000  A\n");
-
-        let mut file = ItemsFile::parse("# tonka 1\n\n");
-        file.insert(Item::new(id("auth-0000"), "A", &[], None).unwrap());
-        assert_eq!(file.to_string(), "# tonka 1\nauth-0000  A\n\n");
-    }
-
-    #[test]
-    fn remove_deletes_the_line() {
-        let mut file = ItemsFile::parse("# tonka 1\nauth-7f3k  A\nbill-2m9q  B\n");
-        let removed = file.remove(&id("auth-7f3k")).unwrap();
-        assert_eq!(removed.title, "A");
-        assert_eq!(file.to_string(), "# tonka 1\nbill-2m9q  B\n");
-        assert!(file.remove(&id("auth-7f3k")).is_none());
     }
 }

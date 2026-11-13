@@ -20,16 +20,17 @@ const SCHEMA: u32 = 1;
 /// `tonka help agents`. Agents read this once and then rely on it, so it is
 /// part of the output contract too.
 pub const AGENT_GUIDE: &str = "\
-tonka tracks work in three places: TODO(<id>) comments in the code, one line
-per open item in the TONKA file, and \"Work: <id>\" trailers in commits.
+tonka tracks work in three places: TODO(<id>) comments in the code, one file
+per open item in TONKA/, and \"Work: <id>\" trailers in commits.
 An id is an area, a dash and 4 characters, like auth-7f3k.
 
 tonka show <id>             title, description, anchors (file:line), commits
+tonka why <file:line>       item behind a line, from git blame and Work: trailers
 tonka ls [--area A]         open items: id, anchor count, title, owners
 tonka ls --done             closed items: id, closing commit, title, owners
-tonka new \"title\" --area A  create an item and print its id
+tonka new \"title\" [--area A]  create an item and print its id
 tonka done <id>             close an item; fails while its TODO comments remain
-tonka lint [--changed]      check anchors, TONKA and trailers; exit 1 on problems
+tonka lint [--changed]      check anchors, TONKA/ and trailers; exit 1 on problems
 
 Plan a change by writing `TODO(<id>): <step>` comments where each change goes,
 and delete each one when its step is done. Commits on a branch named <id>-topic
@@ -157,6 +158,52 @@ fn show_json(report: &Report) -> String {
     }))
 }
 
+/// ```text
+/// auth-7f3k  Passkey login  (open)  a1b2c3d add credentials model
+/// ```
+pub fn why(report: &tonka_core::why::Report, as_json: bool) -> String {
+    if as_json {
+        return to_line(json!({
+            "schema": SCHEMA,
+            "path": report.path,
+            "line": report.line,
+            "commit": report.commit.as_ref().map(|commit| json!({
+                "hash": commit.hash,
+                "subject": commit.subject,
+            })),
+            "items": report.items.iter().map(|trace| json!({
+                "id": trace.id.as_str(),
+                "status": trace.status.as_str(),
+                "title": trace.item.as_ref().map(|item| item.title.as_str()),
+            })).collect::<Vec<_>>(),
+        }));
+    }
+
+    let commit = match &report.commit {
+        Some(commit) => format!("{} {}", commit.hash, commit.subject),
+        None => "uncommitted".to_owned(),
+    };
+    if report.items.is_empty() {
+        return format!("{}:{}  unknown  {commit}\n", report.path, report.line);
+    }
+    let mut out = String::new();
+    for trace in &report.items {
+        let title = trace.item.as_ref().map_or("", |item| item.title.as_str());
+        if title.is_empty() {
+            let _ = writeln!(out, "{}  ({})  {commit}", trace.id, trace.status.as_str());
+        } else {
+            let _ = writeln!(
+                out,
+                "{}  {}  ({})  {commit}",
+                trace.id,
+                title,
+                trace.status.as_str()
+            );
+        }
+    }
+    out
+}
+
 pub fn done(item: &Item, as_json: bool) -> String {
     if as_json {
         return to_line(json!({ "schema": SCHEMA, "id": item.id.as_str(), "status": "done" }));
@@ -213,7 +260,11 @@ pub fn lint_github(problems: &[Problem]) -> String {
         .map(|p| {
             let title = escape_property(&format!("tonka {}", p.rule));
             if p.line == 0 {
-                let message = escape_data(&format!("commit {}: {}", p.path, p.message));
+                let message = if p.rule == tonka_core::lint::rule::SCAN_WARNING {
+                    escape_data(&p.message)
+                } else {
+                    escape_data(&format!("commit {}: {}", p.path, p.message))
+                };
                 format!("::error title={title}::{message}\n")
             } else {
                 format!(

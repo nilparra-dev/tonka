@@ -1,15 +1,15 @@
-# tonka design draft
+# tonka design
 
 This document describes `tonka`, a small tool for tracking work in any codebase, from a personal project to a large monorepo. People and coding agents use it the same way.
 
-Status: draft. Nothing is implemented yet. Decisions that are hard to reverse are recorded in [docs/adr/](docs/adr/).
+Status: implemented through roadmap step 2, plus `tonka why`. `adopt`, the agent skill and distribution are next. Decisions that are hard to reverse are recorded in [docs/adr/](docs/adr/).
 
 ## Goals
 
 - Track work where it actually lives, which is usually a specific place in the code.
 - Give every piece of work a stable ID that can be referenced from code, commits, PRs, chats and other tools.
 - Cost an agent close to zero context until it asks for something, and very little when it does.
-- Add no new structure to the repo beyond one plain file. No folder per feature, no database, no server.
+- Add no new structure to the repo beyond a `TONKA/` directory of one-line files. No folder per feature, no database, no server.
 - Stay useful without the tool. Everything it writes is readable with `cat` and `git log`.
 
 ## Non-goals
@@ -26,7 +26,7 @@ In priority order. When two of them conflict, the higher one wins.
 
 1. **Low, predictable agent cost.** `tonka show` for a typical feature fits in about 100 tokens. The output format only changes with a version bump.
 2. **No lost work and no merge pain.** Two branches that create or close different items merge without conflicts, including merges done by GitHub, GitLab or Bitbucket on a PR. Two branches that change the same item produce a conflict or a lint error, never silent data loss.
-3. **No lock-in.** Every piece of state is plain text in the tree or in git history. Dropping the tool leaves readable TODOs, a readable items file and readable commits.
+3. **No lock-in.** Every piece of state is plain text in the tree or in git history. Dropping the tool leaves readable TODOs, readable item files and readable commits.
 4. **Fast enough without a cache.** See [Performance budget](#performance-budget).
 
 ## Prior art
@@ -35,7 +35,7 @@ We looked at what exists in late 2026. Each tool covers one part of the problem 
 
 | Area | Tools | What they get right | What's missing for us |
 |---|---|---|---|
-| In-repo trackers for agents | Beads, Backlog.md, Task Master | Work survives across agent sessions and context compaction. Beads handles many agents at once. Backlog.md is easy to review in a PR. | Tasks are not tied to places in the code. Beads now runs on Dolt and is heavy for one person. Backlog.md creates a file per task. |
+| In-repo trackers for agents | Beads, Backlog.md, Task Master | Work survives across agent sessions and context compaction. Beads handles many agents at once. Backlog.md is easy to review in a PR. | Tasks are not tied to places in the code. Beads now runs on Dolt and is heavy for one person. Backlog.md creates a full task file per item; we use one line per file, only for merge safety. |
 | TODO scanners and TODO-to-issue tools | todocheck, ianlewis/todos, tdg, todo-to-issue, imdone | todocheck fails the build when a TODO points to a closed or missing issue. ianlewis/todos parses comments properly in 50+ languages. | Tied to an external tracker, no stable IDs of their own, no link to git history. |
 | Agent harness task lists | Claude Code Tasks and similar | Built in, zero setup. | Live inside one tool and one session. Not in the repo, not tied to code. |
 | Spec-driven development | Spec Kit, OpenSpec, Kiro, BMAD | A clear flow from proposal to tasks to code. | A lot of ceremony, and specs drift from the code because nothing checks where they were implemented. |
@@ -51,15 +51,15 @@ There are four pieces.
 
 1. A single CLI binary.
 2. TODO comments with IDs. The code is the tracker.
-3. One plain file for open work that has no place in the code yet.
+3. A directory of one-line files for open work that has no place in the code yet.
 4. Git commit trailers to link history.
 
-`tonka` owns no data. The items file owns item titles and descriptions, the code owns the anchors and git owns the history. Every command reads those three sources and computes its answer. This is the decision that keeps everything else simple: no index to rebuild, no state to corrupt, nothing to migrate except the formats themselves.
+`tonka` owns no data. The items directory owns item titles and descriptions, the code owns the anchors and git owns the history. Every command reads those three sources and computes its answer. This is the decision that keeps everything else simple: no index to rebuild, no state to corrupt, nothing to migrate except the formats themselves.
 
 ```mermaid
 flowchart LR
   Person[Person or agent] --> CLI[tonka]
-  CLI --> Items[Items file<br/>open work]
+  CLI --> Items[Items directory<br/>open work]
   CLI --> Code[Source files<br/>TODO anchors]
   CLI --> Git[git history<br/>Work: trailers, blame]
   CI[CI and pre-commit] --> CLI
@@ -108,7 +108,7 @@ A task with a place in the code lives in the comment itself:
 \b(TODO|FIXME|HACK)\(([a-z][a-z0-9]*-[0-9a-hjkmnp-tv-z]{4})\)
 ```
 
-- The scanner respects `.gitignore` and `.ignore`, and skips the items file. `.ignore` is the ripgrep convention, so excluding test fixtures needs no config file of our own.
+- The scanner respects `.gitignore` and `.ignore`, and skips the items directory. `.ignore` is the ripgrep convention, so excluding test fixtures needs no config file of our own.
 
 See [ADR-0002](docs/adr/0002-anchor-syntax.md).
 
@@ -125,31 +125,34 @@ It stores nothing and keeps working long after the TODOs are gone.
 
 ### 3. Features are planned with TODOs, not folders
 
-1. `tonka new "Passkey login"` creates an ID and a one-line entry. Nothing else.
+1. `tonka new "Passkey login"` creates an ID and a one-line file. Nothing else.
 2. The plan is written in the code. You or the agent leave a skeleton of `TODO(auth-7f3k)` comments where each change goes. The plan has exact locations and is reviewed as a normal diff.
 3. Progress is the number of anchors left. `tonka done auth-7f3k` refuses to close the item while live TODOs still point to it.
 4. If a feature needs real design work, it goes in the PR description or an ADR.
 
-### 4. The items file
+### 4. The items directory
 
-Open work with no place in the code yet (epics, bugs not located, ideas) goes in a file called `TONKA` at the repo root:
+Open work with no place in the code yet (epics, bugs not located, ideas) goes in a directory called `TONKA` at the repo root:
 
 ```
-# tonka 1
-auth-7f3k  Passkey login  @nil  | Store WebAuthn credentials per user, fall back to password.
-bill-2m9q  PDF invoices
+TONKA/
+  README              # tonka 2
+  auth-7f3k           Passkey login  @nil  | Store WebAuthn credentials per user, fall back to password.
+  bill-2m9q           PDF invoices
 ```
 
-- The first line declares the format version, so the format can be migrated later.
-- Exactly one line per item: ID, title, optional `@owner`, optional description after ` | `. Anything longer than a line belongs in a PR or an ADR.
-- Lines are sorted by ID. Suffixes are random, so new items land in different places in the file and two branches that add items almost never touch the same lines. This is what prevents conflicts, including in PR merges on GitHub, GitLab and Bitbucket, which do not apply `merge=union`.
-- `tonka done` deletes the line. Every line in the file is open work, so there is no status column and almost nothing gets edited in place. The history of closed items lives in git: the trailers and the commit that deleted the line. `tonka show` and `tonka ls --done` read it from there.
-- `tonka lint` fails on duplicate IDs, in case a manual merge lets one through.
-- `merge=union` in `.gitattributes` is optional and only helps local merges. It is not part of the design.
+- `TONKA/README` starts with the format version, so the format can be migrated later.
+- One file per item, named by its ID. The file contains exactly one line: ID, title, optional `@owner`, optional description after ` | `. Anything longer than a line belongs in a PR or an ADR.
+- Different items are different paths. Two branches that add or close different items merge cleanly, including in PRs on GitHub, GitLab and Bitbucket. This replaced the first design, one sorted file, after adjacent closes and adjacent add/close pairs produced normal merge conflicts. See [ADR-0007](docs/adr/0007-one-file-per-item.md).
+- `tonka done` deletes the file. Every item file is open work, so there is no status column. The history of closed items lives in git: the `Work:` trailer and the commit that deleted the file. `tonka show` and `tonka ls --done` read it from there.
+- `tonka lint` fails on duplicate IDs, file names that don't match their item, and files that don't parse.
+- There is no `.gitattributes` trick and no reliance on `merge=union`, which hosted PR merges ignore.
 
-The file is called `TONKA`, in capitals and without an extension, like `README` or `LICENSE`. It stays visible at the root, so people notice it in a repo listing and in PR diffs. `TODO` was ruled out because many repos already have one, and a hidden `.tonka` would be easy to miss.
+The directory is called `TONKA`, in capitals and without an extension, like `README` or `LICENSE`. It stays visible at the root, so people notice it in a repo listing and in PR diffs. `TODO` was ruled out because many repos already have one, and a hidden `.tonka` would be easy to miss.
 
-See [ADR-0004](docs/adr/0004-items-file-format.md).
+The one-line file is intentionally not a task file: no description block, no checklist, no per-item folder. The line is enough for `ls` and `show`; the plan stays in the code and the design stays in the PR or ADR.
+
+See [ADR-0007](docs/adr/0007-one-file-per-item.md).
 
 ### 5. Commit trailers
 
@@ -171,7 +174,7 @@ See [ADR-0005](docs/adr/0005-commit-trailer.md).
 
 - An area prefix plus a four-character random suffix, for example `auth-7f3k`.
 - The suffix uses lowercase Crockford base32 (`0-9` and `a-z` without `i`, `l`, `o`, `u`). The characters are hard to confuse when read aloud or typed, and dropping `u` makes accidental English words unlikely.
-- Random suffixes avoid collisions when two branches or two agents create items at the same time, which sequential numbers can't do. `tonka new` checks the IDs it can see locally, so a collision needs two branches to pick the same ID. With 100 items in one area the chance of any pair matching is around 0.3%, and `tonka lint` catches it.
+- Random suffixes avoid collisions when two branches or two agents create items at the same time, which sequential numbers can't do. `tonka new` checks the IDs it can see locally, so a collision needs two branches to pick the same ID. With 100 items in one area the chance of any pair matching is around 0.5%, and `tonka lint` catches it.
 - The prefix is free text and usually matches a package or folder. It is only a hint and is never migrated. If the `auth` area is renamed to `identity`, old IDs keep their prefix.
 - IDs are easy to grep and don't clash with common words or issue numbers like `#123`.
 
@@ -181,25 +184,26 @@ See [ADR-0003](docs/adr/0003-id-format.md).
 
 | Command | What it does |
 |---|---|
-| `tonka new "title" [--area auth]` | Creates an item and prints its ID |
+| `tonka new "title" [--area auth]` | Creates an item and prints its ID. The area defaults to the current folder, then to the repo name |
 | `tonka ls [--area] [--done]` | Lists open items with their anchor count. `--done` lists closed ones from git history |
 | `tonka show <id>` | Description, anchors and commits for one item |
 | `tonka why <file:line>` | Follows `git blame` and the `Work:` trailer back to the item behind a line |
-| `tonka adopt [path] [--write]` | Gives IDs to plain TODOs. Dry run unless `--write` is passed |
-| `tonka done <id>` | Removes the item from the items file. Fails if anchors remain |
-| `tonka lint [--changed] [--format github]` | Checks anchors, items and trailers. For CI and pre-commit |
+| `tonka adopt [path] [--write]` | Gives IDs to plain TODOs. Dry run unless `--write` is passed. Planned |
+| `tonka done <id>` | Deletes the item's file. Fails if anchors remain |
+| `tonka lint [--changed] [--format github]` | Checks anchors, item files and trailers. For CI and pre-commit |
 | `tonka hook install` | Installs the `commit-msg` hook that adds trailers from the branch name |
 | `tonka help agents` | Short usage guide written for coding agents |
 
 ### What `tonka lint` checks
 
-- Anchors that point to an ID missing from the items file. This covers closed items too, since `done` deletes the line.
-- Duplicate IDs in the items file.
-- Lines in the items file that don't parse, or a missing or unknown version header.
+- Anchors that point to an ID missing from the items directory. This covers closed items too, since `done` deletes the file.
+- Duplicate IDs, and item files whose name doesn't match the ID inside.
+- Files in `TONKA/` that don't parse, or a missing or unknown version header.
 - `Work:` trailers that point to an ID that never existed (with `--changed`, only in the commits being checked).
 - Plain TODOs without an ID, off by default and enabled per repo.
+- Files the scanner could not read. A scan warning is a problem, never a silent pass.
 
-`--changed` only checks lines and commits that differ from the merge base with the default branch. A monorepo with thousands of old TODOs can adopt `tonka` without fixing them all first.
+`--changed` only checks lines and commits that differ from the merge base with the default branch. It reads only the changed files unless an item disappeared, in which case it scans for anchors that just became orphaned. A monorepo with thousands of old TODOs can adopt `tonka` without fixing them all first.
 
 Output is `file:line:col: message`, which editors and most CI systems pick up without a plugin. `--format github` prints GitHub Actions annotations.
 
@@ -218,7 +222,7 @@ It rewrites other people's code, so it is careful by default.
 | CLI | Zero until called |
 | `AGENTS.md` line | One line, pointing to `tonka help agents` |
 | TODOs with IDs | Zero, they are already in the files the agent reads |
-| Items file | Zero unless the agent reads it |
+| Items directory | Zero unless the agent reads it |
 | Commit trailers | Zero |
 | `tonka lint` | Zero, it runs in CI and never reaches the agent |
 
@@ -232,7 +236,14 @@ It rewrites other people's code, so it is careful by default.
 | `tonka lint --changed` | under 300 ms | under 1 s |
 
 - `tonka show` limits how far back it reads `git log` by default. `--all-history` reads everything.
+- `tonka lint --changed` scans only the changed files unless an item disappeared, in which case it scans for anchors that just became orphaned.
 - A benchmark in CI runs against a generated repo of each size. A cache gets designed only when this budget breaks.
+- Measured with the benchmark, release build on Windows 11, warm cache: 10k files, show 114 ms and lint --changed 244 ms; 100k files, show 670 ms and lint --changed 1.0 s. The benchmark allows 1.5x on Windows for Defender and filesystem overhead. CI runs the same benchmark on Ubuntu with the table's numbers. `git diff` dominates the 100k lint path, so measure before adding work there.
+
+```text
+cargo run --release -p tonka-core --example perf -- --files 10000
+cargo run --release -p tonka-core --example perf -- --files 100000
+```
 
 ## Implementation
 
@@ -244,20 +255,22 @@ Rust. See [ADR-0001](docs/adr/0001-rust.md). The ripgrep crates (`ignore`, `grep
 
 A Cargo workspace with two crates.
 
-- `tonka-core`: the library. Items file parser and printer, anchor scanner, ID generation, lint rules, and a `Git` trait for everything that touches history. No console output, no `process::exit`.
-- `tonka-cli`: argument parsing with `clap`, output formatting, exit codes.
+- `tonka-core`: the library. Items directory reader and writer, anchor scanner, ID generation, lint rules, and a `Git` trait for everything that touches history. No console output, no `process::exit`.
+- `tonka`: argument parsing with `clap`, output formatting, exit codes. The package name is `tonka` so `cargo install tonka` works; the directory is `crates/tonka-cli`.
 
 The `Git` trait is implemented by shelling out to `git` at first. Tests use a fake implementation or a real repo in a temp directory. Switching to `gix` later only touches the implementation, and only if shelling out breaks the performance budget.
 
 ### Testing
 
 - Snapshot tests of every command's text and JSON output, with `insta`. The output is a contract, so any change has to show up in a reviewed diff.
-- Round-trip tests for the items file: parsing and printing gives back the same text.
-- Merge tests with real git in a temp directory: two branches add items, close items, or edit the same item, then merge. The first two must merge cleanly. The third must produce a conflict or a lint error.
-- Scanner tests over a fixture tree with CRLF files, non-UTF-8 files, ignored paths and binary files.
-- The performance benchmark above.
+- Item file tests: one line per file, BOM, CRLF, empty files and two-line files.
+- Merge tests with real git in a temp directory: two branches add different items, close adjacent items, add next to a closed item, edit the same item and close it. Different items must merge cleanly; the same item must conflict.
+- `why` tests with real git: a normal commit, a renamed file, a squash merge and a commit without a trailer.
+- `lint --changed` tests: a changed line, an untracked file, a deleted item file that orphans an anchor, and a scan warning.
+- Scanner tests over a fixture tree with CRLF files, non-UTF-8 files, UTF-16, ignored paths, binary files and the `TONKA/` directory.
+- The performance benchmark above, run in CI on Ubuntu.
 
-We use `tonka` to track the development of `tonka` from the first working build.
+The repository tracks its own work in `TONKA/`, including the benchmark item.
 
 ### Distribution
 
@@ -273,8 +286,9 @@ Before any LSP, document the regex for TODO Tree and similar extensions so ancho
 
 - **MCP server.** Dropped because of token cost and client lock-in. A thin MCP wrapper over the CLI can be added later if someone needs it.
 - **Folder per feature (OpenSpec style).** Dropped. Too much structure for most changes, and the plan is more useful as anchors in the code.
-- **File per task (Backlog.md style).** Dropped. It clutters the repo and one line per item is enough.
-- **Items file with a status column and `merge=union`.** Dropped. Hosted PR merges ignore `merge=union`, and even locally a status change on one branch plus a title edit on another leaves two lines with the same ID. Sorting by ID and deleting closed items avoids both problems.
+- **One sorted `TONKA` file.** Dropped. Adjacent closes and adjacent add/close pairs produce normal merge conflicts, including on hosted PRs. A one-line file per item keeps different items on different paths. See ADR-0007.
+- **File per task (Backlog.md style).** Accepted in the minimal form: one line per file, named by ID. It solves the merge problem without the clutter of a full task file.
+- **Items file with a status column and `merge=union`.** Dropped. Hosted PR merges ignore `merge=union`, and a status change on one branch plus a title edit on another can leave two lines with the same ID. Deleting the item file avoids both.
 - **`@work` implementation markers.** Dropped. `git blame` plus trailers gives the same trace without extra comments in the code.
 - **Real comment parsing per language.** Dropped for now. A strict regex is enough given the ID format.
 - **More states (`doing`, `blocked`).** Dropped. `doing` can be derived from commits or anchors on a branch that isn't merged. `blocked` leads to dependency tracking, which is out of scope.
@@ -283,20 +297,20 @@ Before any LSP, document the regex for TODO Tree and similar extensions so ancho
 
 ## Roadmap
 
-1. **Walking skeleton.** Items file parser and printer with the version header, anchor scanner, `new`, `show`, and `lint` running in the CI of the `tonka` repo. This exercises all three sources (code, items file, git) end to end.
-2. **Daily use.** `ls`, `done`, trailers in `show`, `hook install`, `help agents`, `lint --changed` and `--format github`.
-3. **Adoption.** `adopt`, `why`, a skill and `AGENTS.md` snippet, a pre-commit hook and a CI example, release binaries and package managers.
+1. **Walking skeleton.** Done. Items directory with a version header, anchor scanner, `new`, `show` and `lint`, running in the CI of the `tonka` repo.
+2. **Daily use.** Done. `ls`, `done`, trailers in `show`, `hook install`, `help agents`, `lint --changed` and `--format github`.
+3. **Adoption.** In progress. `why` and one file per item are done. Still to do: `adopt`, an agent skill and an `AGENTS.md` snippet, a pre-commit hook and a CI example, release binaries and package managers.
 4. **Only if people ask.** A thin MCP wrapper, an LSP, sync with GitHub Issues, a scan cache.
 
 ## Open questions
 
 - Name of the npm wrapper package, since `tonka` is taken there. Check Scoop and winget too before the first release.
-- How `lint --changed` finds the default branch when `origin/HEAD` is not set. Probably a flag with `main` as the fallback.
 - How far back `tonka show` reads history by default.
+- Whether to ship `tonka migrate` for the old single-file format, or leave migration as a manual step. The current build refuses a `TONKA` file with a clear message.
 
 ## To verify before relying on it
 
-- That GitHub PR merges ignore `merge=union`. Community threads say so and we found no official statement either way. Test with a real PR. The design doesn't depend on it.
+- That hosted PR merges use the same line-based merge as local git. The adjacent conflicts that killed the single-file format were reproduced locally and are covered by tests; the per-item layout does not depend on any merge driver.
 - The ETH Zurich AGENTS.md study cited in prior art.
 - Whether "Tonka" as a name for a free software tool is a trademark problem. Hasbro owns Tonka for toys, which is a different class of goods, so the risk looks low. Worth a quick check before a public launch.
 - Current details of every prior-art project. Most come from blogs and third-party listings, not official docs. Beads, for example, has moved to Dolt and to a new GitHub organization.

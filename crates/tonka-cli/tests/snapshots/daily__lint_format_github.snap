@@ -4,4 +4,4 @@ expression: run.stdout
 ---
 ::error file=src/old.ts,line=2,col=4,title=tonka unknown-anchor::anchor new-1234 points to no open item in TONKA
 ::error file=src/untracked.ts,line=1,col=4,title=tonka unknown-anchor::anchor new-9999 points to no open item in TONKA
-::error title=tonka unknown-trailer::commit be2815f: Work: trailer points to new-5678, which was never an item
+::error title=tonka unknown-trailer::commit de2a2c7: Work: trailer points to new-5678, which was never an item

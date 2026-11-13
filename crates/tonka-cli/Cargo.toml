@@ -1,9 +1,10 @@
 [package]
-name = "tonka-cli"
+name = "tonka"
 description = "Track work where it lives in the code."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 
 [[bin]]
 name = "tonka"

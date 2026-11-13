@@ -1,6 +1,6 @@
 # ADR-0002: `TODO(id)` anchors found by a regex, not a comment parser
 
-Status: proposed
+Status: accepted
 Date: 2026-11-11
 
 ## Context
@@ -29,7 +29,7 @@ Option 1. The pattern is:
 
 `TODO(label)` is already a common convention, so the anchors read naturally and existing tools (TODO Tree, IDE TODO views) already show them. The ID format (ADR-0003) makes accidental matches in strings or code rare. Matching outside comments is mostly a feature: an anchor in a Markdown doc is still pending work.
 
-The scanner respects `.gitignore` and `.ignore` and skips the items file.
+The scanner respects `.gitignore` and `.ignore` and skips the items directory.
 
 ## Consequences
 

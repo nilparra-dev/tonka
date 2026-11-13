@@ -1,30 +1,19 @@
 //! Merge tests with real git (quality attribute 2 in DESIGN.md). Two branches
-//! that add or close different items must merge cleanly. Two branches that
-//! change the same item must conflict, never lose data silently.
+//! that add or close different items must merge cleanly, including adjacent
+//! items. Two branches that change the same item must conflict, never lose
+//! data silently.
 
 mod common;
 
 use common::Repo;
-use tonka_core::id::Id;
-use tonka_core::items::{Item, ItemsFile};
 
-const BASE: &str = "# tonka 1\nauth-1111  First\nauth-5555  Middle\nauth-9999  Last\n";
+const BASE: &[&str] = &["auth-1111  First", "auth-5555  Middle", "auth-9999  Last"];
 
-fn item(id: &str, title: &str) -> Item {
-    Item::new(Id::parse(id).unwrap(), title, &[], None).unwrap()
-}
-
-fn edit(repo: &Repo, change: impl FnOnce(&mut ItemsFile)) {
-    let mut file = ItemsFile::parse(&repo.read("TONKA"));
-    change(&mut file);
-    repo.write("TONKA", &file.to_string());
-}
-
-/// Commits `BASE` on main, applies one change on branch `a` and another on
-/// branch `b`, then merges `a` into `b`. Returns whether the merge succeeded.
+/// Commits `BASE`, applies one change on branch `a` and another on branch `b`,
+/// then merges `a` into `b`. Returns whether the merge succeeded.
 fn merge(a: impl FnOnce(&Repo), b: impl FnOnce(&Repo)) -> (Repo, bool) {
     let repo = Repo::git_init();
-    repo.write("TONKA", BASE);
+    repo.write_items(BASE);
     repo.commit("base");
     repo.git(&["checkout", "-q", "-b", "a"]);
     a(&repo);
@@ -43,68 +32,77 @@ fn merge(a: impl FnOnce(&Repo), b: impl FnOnce(&Repo)) -> (Repo, bool) {
 #[test]
 fn adding_different_items_merges_cleanly() {
     let (repo, merged) = merge(
-        |r| edit(r, |f| f.insert(item("auth-3333", "Added on a"))),
-        |r| edit(r, |f| f.insert(item("auth-7777", "Added on b"))),
+        |r| r.write_item("auth-3333  Added on a"),
+        |r| r.write_item("auth-7777  Added on b"),
     );
     assert!(merged);
     assert_eq!(
-        repo.read("TONKA"),
-        "# tonka 1\nauth-1111  First\nauth-3333  Added on a\nauth-5555  Middle\n\
-         auth-7777  Added on b\nauth-9999  Last\n"
+        repo.item_ids(),
+        [
+            "auth-1111",
+            "auth-3333",
+            "auth-5555",
+            "auth-7777",
+            "auth-9999"
+        ]
     );
     assert_eq!(repo.tonka(&["lint"]).code, 0);
 }
 
 #[test]
-fn closing_different_items_merges_cleanly() {
+fn closing_adjacent_items_merges_cleanly() {
     let (repo, merged) = merge(
-        |r| edit(r, |f| drop(f.remove(&Id::parse("auth-1111").unwrap()))),
-        |r| edit(r, |f| drop(f.remove(&Id::parse("auth-9999").unwrap()))),
+        |r| r.remove_item("auth-1111"),
+        |r| r.remove_item("auth-5555"),
     );
     assert!(merged);
-    assert_eq!(repo.read("TONKA"), "# tonka 1\nauth-5555  Middle\n");
+    assert_eq!(repo.item_ids(), ["auth-9999"]);
+    assert_eq!(repo.tonka(&["lint"]).code, 0);
+}
+
+#[test]
+fn adding_next_to_a_closed_item_merges_cleanly() {
+    let (repo, merged) = merge(
+        |r| r.remove_item("auth-5555"),
+        |r| r.write_item("auth-7777  Added next door"),
+    );
+    assert!(merged);
+    assert_eq!(repo.item_ids(), ["auth-1111", "auth-7777", "auth-9999"]);
+    assert_eq!(repo.tonka(&["lint"]).code, 0);
 }
 
 #[test]
 fn adding_and_closing_different_items_merges_cleanly() {
     let (repo, merged) = merge(
-        |r| edit(r, |f| f.insert(item("auth-7777", "Added on a"))),
-        |r| edit(r, |f| drop(f.remove(&Id::parse("auth-1111").unwrap()))),
+        |r| r.write_item("auth-7777  Added on a"),
+        |r| r.remove_item("auth-1111"),
     );
     assert!(merged);
-    assert_eq!(
-        repo.read("TONKA"),
-        "# tonka 1\nauth-5555  Middle\nauth-7777  Added on a\nauth-9999  Last\n"
-    );
+    assert_eq!(repo.item_ids(), ["auth-5555", "auth-7777", "auth-9999"]);
 }
 
 #[test]
 fn editing_and_closing_the_same_item_conflicts() {
     let (repo, merged) = merge(
-        |r| r.write("TONKA", &BASE.replace("Middle", "Middle, renamed")),
-        |r| edit(r, |f| drop(f.remove(&Id::parse("auth-5555").unwrap()))),
+        |r| r.write_item("auth-5555  Middle, renamed"),
+        |r| r.remove_item("auth-5555"),
     );
     assert!(!merged);
     assert_eq!(
         repo.git(&["diff", "--name-only", "--diff-filter=U"]),
-        "TONKA\n"
+        "TONKA/auth-5555\n"
     );
 }
 
 #[test]
 fn editing_the_same_item_twice_conflicts() {
     let (repo, merged) = merge(
-        |r| r.write("TONKA", &BASE.replace("Middle", "Middle  @ana")),
-        |r| {
-            r.write(
-                "TONKA",
-                &BASE.replace("Middle", "Middle | with a description"),
-            )
-        },
+        |r| r.write_item("auth-5555  Middle  @ana"),
+        |r| r.write_item("auth-5555  Middle  | with a description"),
     );
     assert!(!merged);
     assert_eq!(
         repo.git(&["diff", "--name-only", "--diff-filter=U"]),
-        "TONKA\n"
+        "TONKA/auth-5555\n"
     );
 }

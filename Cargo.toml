@@ -6,6 +6,7 @@ members = ["crates/tonka-core", "crates/tonka-cli"]
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
+license = "MIT"
 
 [workspace.dependencies]
 tonka-core = { path = "crates/tonka-core" }

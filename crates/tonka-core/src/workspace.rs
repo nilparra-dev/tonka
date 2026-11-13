@@ -1,25 +1,36 @@
-//! The repo `tonka` works on: where its root is and how to read and change
-//! the items file there.
+//! The repo `tonka` works on: where its root is, and how to read and change
+//! the items directory there.
 
 use std::collections::HashSet;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+
+use tempfile::NamedTempFile;
 
 use crate::git::Git;
 use crate::history::ItemsHistory;
 use crate::id::{self, Id};
-use crate::items::{FILE_NAME, HEADER, Header, Item, ItemsFile};
+use crate::items::{
+    FILE_NAME, Header, InvalidFile, Item, Items, README_CONTENT, README_NAME, StoredItem,
+    parse_header, parse_item_file,
+};
 use crate::scan::{self, Anchor, Scan};
 use crate::{Error, Result};
+
+/// How many IDs to try when a concurrent writer creates the same item file.
+const MAX_ATTEMPTS: usize = 100;
 
 /// The result of `Workspace::close_item`.
 #[derive(Clone, Debug)]
 pub enum Closed {
-    /// The item's line was deleted.
+    /// The item's file was deleted.
     Closed(Item),
     /// Nothing changed because these anchors still point to the item.
     AnchorsLeft(Vec<Anchor>),
+    /// Nothing changed because the scan could not read some files. Closing
+    /// without seeing every anchor could lose work.
+    Warnings(Vec<String>),
 }
 
 #[derive(Clone, Debug)]
@@ -32,15 +43,18 @@ impl Workspace {
         Workspace { root: root.into() }
     }
 
-    /// The root is the closest folder at or above `cwd` with an items file,
-    /// otherwise the top of the git working tree, otherwise `cwd`.
+    /// The root is the top of the git working tree, otherwise the closest
+    /// folder at or above `cwd` with an items directory, otherwise `cwd`.
+    /// Inside a repo, `tonka` never looks above the repo root: a `TONKA/` in
+    /// a parent folder belongs to another project.
     pub fn discover(cwd: &Path, git: &dyn Git) -> Result<Workspace> {
-        if let Some(dir) = cwd.ancestors().find(|dir| dir.join(FILE_NAME).is_file()) {
+        if let Some(root) = git.toplevel()? {
+            return Ok(Workspace::new(root));
+        }
+        if let Some(dir) = cwd.ancestors().find(|dir| dir.join(FILE_NAME).is_dir()) {
             return Ok(Workspace::new(dir));
         }
-        Ok(Workspace::new(
-            git.toplevel()?.unwrap_or_else(|| cwd.to_owned()),
-        ))
+        Ok(Workspace::new(cwd))
     }
 
     pub fn root(&self) -> &Path {
@@ -51,21 +65,96 @@ impl Workspace {
         self.root.join(FILE_NAME)
     }
 
-    /// Reads the items file, or `None` if there isn't one.
-    pub fn load_items(&self) -> Result<Option<ItemsFile>> {
-        let path = self.items_path();
-        let bytes = match fs::read(&path) {
-            Ok(bytes) => bytes,
+    pub fn readme_path(&self) -> PathBuf {
+        self.items_path().join(README_NAME)
+    }
+
+    pub fn item_path(&self, id: &Id) -> PathBuf {
+        self.items_path().join(id.as_str())
+    }
+
+    /// Reads the items directory, or `None` if there isn't one. A missing
+    /// `README` is reported as a missing header, not as a missing directory,
+    /// so `lint` can point at the file that needs fixing.
+    pub fn load_items(&self) -> Result<Option<Items>> {
+        let dir = self.items_path();
+        match fs::metadata(&dir) {
+            Ok(metadata) if metadata.is_dir() => {}
+            Ok(_) => {
+                return Err(Error::invalid(format!(
+                    "{FILE_NAME} is a file, but this version expects a {FILE_NAME}/ directory \
+                     with one file per item. Migrate the items to {FILE_NAME}/<id> files first"
+                )));
+            }
             Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(err) => return Err(Error::io(path, err)),
+            Err(err) => return Err(Error::io(&dir, err)),
+        }
+
+        let header = match fs::read_to_string(self.readme_path()) {
+            Ok(content) => parse_header(&content),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Header::Missing,
+            Err(err) => return Err(Error::io(self.readme_path(), err)),
         };
-        let content = String::from_utf8(bytes)
-            .map_err(|_| Error::invalid(format!("{FILE_NAME} is not valid UTF-8")))?;
-        Ok(Some(ItemsFile::parse(&content)))
+
+        let mut entries = fs::read_dir(&dir)
+            .map_err(|err| Error::io(&dir, err))?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(|err| Error::io(&dir, err))?;
+        entries.sort_by_key(|entry| entry.file_name());
+
+        let mut items = Vec::new();
+        let mut invalid = Vec::new();
+        for entry in entries {
+            let file = entry.file_name().to_string_lossy().into_owned();
+            if file.starts_with('.') || file.eq_ignore_ascii_case(README_NAME) {
+                continue;
+            }
+            let file_type = entry
+                .file_type()
+                .map_err(|err| Error::io(entry.path(), err))?;
+            if !file_type.is_file() {
+                invalid.push(InvalidFile {
+                    file,
+                    reason: "not a regular file".into(),
+                });
+                continue;
+            }
+            let bytes = match fs::read(entry.path()) {
+                Ok(bytes) => bytes,
+                Err(err) => {
+                    invalid.push(InvalidFile {
+                        file,
+                        reason: format!("cannot read the file: {err}"),
+                    });
+                    continue;
+                }
+            };
+            let content = match String::from_utf8(bytes) {
+                Ok(content) => content,
+                Err(_) => {
+                    invalid.push(InvalidFile {
+                        file,
+                        reason: "the file is not valid UTF-8".into(),
+                    });
+                    continue;
+                }
+            };
+            match parse_item_file(&content) {
+                Ok(item) => items.push(StoredItem { file, item }),
+                Err(reason) => invalid.push(InvalidFile { file, reason }),
+            }
+        }
+
+        Ok(Some(Items::from_parts(header, items, invalid)))
     }
 
     pub fn scan(&self) -> Scan {
         scan::scan(&self.root)
+    }
+
+    /// Scans only the given paths, relative to the root.
+    pub fn scan_paths(&self, paths: &[String]) -> Scan {
+        scan::scan_paths(&self.root, paths)
     }
 
     /// The area for an item created from `cwd`, derived from its path under
@@ -78,10 +167,10 @@ impl Workspace {
         id::derive_area(cwd.strip_prefix(root).ok()?)
     }
 
-    /// Creates an item with a fresh ID, writes it to the items file (creating
-    /// the file if needed) and returns it. The ID avoids every ID in the items
-    /// file, in anchors and in the history of the items file, so a closed
-    /// item's ID is never reused.
+    /// Creates an item with a fresh ID, writes it to `TONKA/<id>` (creating
+    /// the directory and its README if needed) and returns it. The ID avoids
+    /// every ID in the items directory, in anchors and in the history of the
+    /// directory, so a closed item's ID is never reused.
     pub fn create_item(
         &self,
         git: &dyn Git,
@@ -93,9 +182,12 @@ impl Workspace {
         if !id::is_area(area) {
             return Err(id::invalid_area(area));
         }
-        let mut file = self.load_items_for_write()?;
-        let mut taken: HashSet<String> =
-            file.items().map(|(_, item)| item.id.to_string()).collect();
+        self.ensure_items_dir()?;
+        let items = self.writable_items()?.unwrap_or_else(Items::empty);
+        let mut taken: HashSet<String> = items
+            .stored()
+            .map(|stored| stored.item.id.to_string())
+            .collect();
         taken.extend(self.scan().anchors.into_iter().map(|a| a.id.to_string()));
         taken.extend(
             ItemsHistory::read(git, None)?
@@ -104,54 +196,115 @@ impl Workspace {
                 .map(|id| id.to_string()),
         );
 
-        let id = Id::generate(area, |candidate| taken.contains(candidate))?;
-        let item = Item::new(id, title, owners, description)?;
-        file.insert(item.clone());
-        self.write_items(&file)?;
-        Ok(item)
+        for _ in 0..MAX_ATTEMPTS {
+            let id = Id::generate(area, |candidate| taken.contains(candidate))?;
+            let item = Item::new(id, title, owners, description)?;
+            match self.write_new_item(&item) {
+                Ok(()) => return Ok(item),
+                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+                    // Another process created this file between the check and
+                    // the write. Pick another ID and try again.
+                    taken.insert(item.id.to_string());
+                }
+                Err(err) => return Err(Error::io(self.item_path(&item.id), err)),
+            }
+        }
+        Err(Error::invalid(format!(
+            "could not create a free item file after {MAX_ATTEMPTS} attempts"
+        )))
     }
 
-    /// Deletes an open item from the items file. Refuses while anchors still
-    /// point to it and returns them instead, so nothing is closed with work
-    /// left in the code.
+    /// Deletes an open item's file. Refuses while anchors still point to it
+    /// and when the scan could not read every file, so nothing is closed with
+    /// work left in the code.
     pub fn close_item(&self, id: &Id) -> Result<Closed> {
-        let mut file = self.load_items_for_write()?;
-        if file.get(id).is_none() {
-            return Err(Error::invalid(format!("{id} is not open in {FILE_NAME}")));
+        let items = self
+            .writable_items()?
+            .ok_or_else(|| Error::invalid(format!("{id} is not open in {FILE_NAME}")))?;
+        let stored = items
+            .get_stored(id)
+            .ok_or_else(|| Error::invalid(format!("{id} is not open in {FILE_NAME}")))?;
+        let duplicates = items
+            .stored()
+            .filter(|stored| &stored.item.id == id)
+            .count();
+        if duplicates > 1 {
+            return Err(Error::invalid(format!(
+                "{id} appears in more than one file, run tonka lint and remove the duplicates"
+            )));
         }
-        let anchors: Vec<Anchor> = self
-            .scan()
+        let file = stored.file.clone();
+        let item = stored.item.clone();
+
+        let scan = self.scan();
+        if !scan.warnings.is_empty() {
+            return Ok(Closed::Warnings(scan.warnings));
+        }
+        let anchors: Vec<Anchor> = scan
             .anchors
             .into_iter()
-            .filter(|a| &a.id == id)
+            .filter(|anchor| &anchor.id == id)
             .collect();
         if !anchors.is_empty() {
             return Ok(Closed::AnchorsLeft(anchors));
         }
-        let item = file.remove(id).expect("the item was found above");
-        self.write_items(&file)?;
+
+        let path = self.items_path().join(file);
+        fs::remove_file(&path).map_err(|err| Error::io(&path, err))?;
         Ok(Closed::Closed(item))
     }
 
-    /// Loads the items file for a change. A missing or blank file starts
-    /// empty. A file with a bad header is refused, so we never write a format
-    /// we don't understand.
-    fn load_items_for_write(&self) -> Result<ItemsFile> {
-        let file = match self.load_items()? {
-            None => return Ok(ItemsFile::empty()),
-            Some(file)
-                if file.items().next().is_none()
-                    && file.invalid_lines().next().is_none()
-                    && *file.header() == Header::Missing =>
-            {
-                return Ok(ItemsFile::empty());
+    /// Creates `TONKA/` and its README when they don't exist. Refuses to turn
+    /// a legacy `TONKA` file into a directory by accident.
+    fn ensure_items_dir(&self) -> Result<()> {
+        let dir = self.items_path();
+        match fs::symlink_metadata(&dir) {
+            Ok(metadata) if !metadata.is_dir() => {
+                return Err(Error::invalid(format!(
+                    "{FILE_NAME} is a file, but this version expects a {FILE_NAME}/ directory \
+                     with one file per item. Migrate the items to {FILE_NAME}/<id> files first"
+                )));
             }
-            Some(file) => file,
+            Ok(_) => {}
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                fs::create_dir_all(&dir).map_err(|err| Error::io(&dir, err))?;
+            }
+            Err(err) => return Err(Error::io(&dir, err)),
+        }
+
+        let readme = self.readme_path();
+        if readme.exists() {
+            return Ok(());
+        }
+        let mut tmp = NamedTempFile::new_in(&dir).map_err(|err| Error::io(&dir, err))?;
+        tmp.write_all(README_CONTENT.as_bytes())
+            .map_err(|err| Error::io(&readme, err))?;
+        tmp.flush().map_err(|err| Error::io(&readme, err))?;
+        match tmp.persist_noclobber(&readme) {
+            Ok(_) => Ok(()),
+            Err(err) if err.error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+            Err(err) => Err(Error::io(&readme, err.error)),
+        }
+    }
+
+    /// Loads the items and checks that the header is one this build can
+    /// change. A missing or unknown version is refused before any write.
+    fn writable_items(&self) -> Result<Option<Items>> {
+        let items = self.load_items()?;
+        let Some(items) = items else {
+            return Ok(None);
         };
-        match file.header() {
-            Header::Current => Ok(file),
+        match items.header() {
+            Header::Current => Ok(Some(items)),
+            Header::Missing if items.is_empty() => {
+                // A concurrent writer may have created the directory but not
+                // the README yet. An empty directory is safe to initialize.
+                self.ensure_items_dir()?;
+                Ok(Some(Items::empty()))
+            }
             Header::Missing => Err(Error::invalid(format!(
-                "{FILE_NAME} has no version header, add \"{HEADER}\" as its first line"
+                "{FILE_NAME}/{README_NAME} has no version header, add \"{}\" as its first line",
+                crate::items::HEADER
             ))),
             Header::Unsupported(version) => Err(Error::invalid(format!(
                 "{FILE_NAME} uses format version {version}, which this tonka can't write"
@@ -159,15 +312,18 @@ impl Workspace {
         }
     }
 
-    /// Writes the items file through a temporary file and a rename, so a
-    /// crash never leaves it half written.
-    fn write_items(&self, file: &ItemsFile) -> Result<()> {
-        let path = self.items_path();
-        let tmp = self.root.join(format!(".{FILE_NAME}.tmp"));
-        fs::write(&tmp, file.to_string()).map_err(|err| Error::io(&tmp, err))?;
-        fs::rename(&tmp, &path).map_err(|err| {
-            let _ = fs::remove_file(&tmp);
-            Error::io(&path, err)
-        })
+    /// Writes a new item file, failing if the file already exists. The
+    /// temporary file is unique, so two `tonka new` runs in one worktree
+    /// don't write over each other.
+    fn write_new_item(&self, item: &Item) -> io::Result<()> {
+        let dir = self.items_path();
+        let mut tmp = NamedTempFile::new_in(&dir)?;
+        tmp.write_all(item.to_line().as_bytes())?;
+        tmp.write_all(b"\n")?;
+        tmp.flush()?;
+        match tmp.persist_noclobber(self.item_path(&item.id)) {
+            Ok(_) => Ok(()),
+            Err(err) => Err(err.error),
+        }
     }
 }

@@ -13,6 +13,8 @@ pub struct FakeGit {
     pub items_history: Vec<FileChange>,
     /// Content per `rev:path`.
     pub files: HashMap<String, String>,
+    /// Commit hash per `(path, line)`.
+    pub blame: HashMap<(String, u64), String>,
     pub branch: Option<String>,
     pub config: HashMap<String, String>,
     /// Trailers passed to `add_trailer`.
@@ -36,6 +38,10 @@ impl Git for FakeGit {
 
     fn show_file(&self, rev: &str, path: &str) -> Result<Option<String>> {
         Ok(self.files.get(&format!("{rev}:{path}")).cloned())
+    }
+
+    fn path_has_history(&self, path: &str) -> Result<bool> {
+        Ok(self.items_history.iter().any(|change| change.path == path))
     }
 
     fn current_branch(&self) -> Result<Option<String>> {
@@ -73,5 +79,17 @@ impl Git for FakeGit {
     fn add_trailer(&self, _file: &Path, trailer: &str) -> Result<()> {
         self.trailers.borrow_mut().push(trailer.to_owned());
         Ok(())
+    }
+
+    fn blame(&self, path: &str, line: u64) -> Result<Option<String>> {
+        Ok(self.blame.get(&(path.to_owned(), line)).cloned())
+    }
+
+    fn commit(&self, hash: &str) -> Result<Option<Commit>> {
+        Ok(self
+            .commits
+            .iter()
+            .find(|commit| commit.hash == hash)
+            .cloned())
     }
 }

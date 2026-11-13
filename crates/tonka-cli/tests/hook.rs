@@ -7,7 +7,7 @@ use common::Repo;
 
 fn repo() -> Repo {
     let repo = Repo::git_init();
-    repo.write("TONKA", "# tonka 1\nauth-7f3k  Passkey login\n");
+    repo.write_items_text("# tonka 1\nauth-7f3k  Passkey login");
     repo.commit("start");
     repo
 }

@@ -49,6 +49,11 @@ fn finds_anchors_in_any_text_file() {
     write(root, "latin1.txt", b"caf\xe9 TODO(misc-abcd): accent\n");
     write(
         root,
+        "utf8.ts",
+        "café // TODO(auth-7777): accent\n".as_bytes(),
+    );
+    write(
+        root,
         "sql/s.sql",
         b"/* TODO(db-zzzz): credentials table */\n",
     );
@@ -66,6 +71,7 @@ fn finds_anchors_in_any_text_file() {
             "sql/s.sql:1:4 TODO db-zzzz credentials table",
             "src/a.ts:2:4 TODO auth-7f3k validate challenge",
             "src/b.py:2:3 FIXME auth-2m9q crlf line",
+            "utf8.ts:1:9 TODO auth-7777 accent",
         ]
     );
 }
@@ -92,13 +98,18 @@ fn skips_ignored_binary_and_items_files() {
     write(root, "binary.dat", b"TODO(bin-1234)\n\0\0\0");
     write(
         root,
-        "TONKA",
-        b"# tonka 1\nauth-2222  mentions TODO(auth-2222)\n",
+        "TONKA/README",
+        b"# tonka 2\n# TODO(auth-2222) in the README must be skipped\n",
     );
     write(
         root,
-        "sub/TONKA",
-        b"# tonka 1\nauth-3333  mentions TODO(auth-3333)\n",
+        "sub/TONKA/README",
+        b"# tonka 2\n# TODO(auth-3333) in a nested README must be skipped\n",
+    );
+    write(
+        root,
+        "TONKA/auth-4444",
+        b"auth-4444  mentions TODO(auth-4444)\n",
     );
     write(root, ".git/notes", b"TODO(git-1234)\n");
     assert_eq!(found(root), Vec::<String>::new());

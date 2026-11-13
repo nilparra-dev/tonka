@@ -66,6 +66,54 @@ impl Repo {
         fs::read_to_string(self.path().join(relative)).unwrap()
     }
 
+    /// Writes a complete items directory. The first line of `text` may be the
+    /// old `# tonka 1` header; it is ignored.
+    pub fn write_items_text(&self, text: &str) {
+        let lines: Vec<&str> = text
+            .lines()
+            .filter(|line| !line.trim().is_empty() && !line.starts_with('#'))
+            .collect();
+        self.write_items(&lines);
+    }
+
+    pub fn write_items(&self, lines: &[&str]) {
+        self.write("TONKA/README", tonka_core::items::README_CONTENT);
+        for line in lines {
+            self.write_item(line);
+        }
+    }
+
+    pub fn write_item(&self, line: &str) {
+        let item = tonka_core::items::parse_item_line(line).unwrap();
+        self.write(&format!("TONKA/{}", item.id), &format!("{line}\n"));
+    }
+
+    pub fn read_item(&self, id: &str) -> String {
+        self.read(&format!("TONKA/{id}"))
+    }
+
+    pub fn has_item(&self, id: &str) -> bool {
+        self.path().join("TONKA").join(id).is_file()
+    }
+
+    pub fn remove_item(&self, id: &str) {
+        fs::remove_file(self.path().join("TONKA").join(id)).unwrap();
+    }
+
+    pub fn item_ids(&self) -> Vec<String> {
+        let mut ids = Vec::new();
+        if let Ok(entries) = fs::read_dir(self.path().join("TONKA")) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if !name.starts_with('.') && !name.eq_ignore_ascii_case("README") {
+                    ids.push(name);
+                }
+            }
+        }
+        ids.sort();
+        ids
+    }
+
     fn command(&self, program: impl AsRef<std::ffi::OsStr>, cwd: &Path) -> Command {
         let mut command = Command::new(program);
         command
@@ -106,6 +154,17 @@ impl Repo {
 
     pub fn tonka(&self, args: &[&str]) -> Run {
         self.tonka_in("", args)
+    }
+
+    /// Starts `tonka` in the repo root and returns the child. Used by tests
+    /// that run two commands at the same time.
+    pub fn spawn_tonka(&self, args: &[&str]) -> std::process::Child {
+        self.command(env!("CARGO_BIN_EXE_tonka"), &self.path())
+            .args(args)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap()
     }
 
     /// Runs tonka from a subfolder of the repo.

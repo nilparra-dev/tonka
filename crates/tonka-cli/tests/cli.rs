@@ -15,7 +15,7 @@ bill-2m9q  PDF invoices
 /// The example feature from DESIGN.md, with two commits that carry trailers.
 fn passkey_repo() -> Repo {
     let repo = Repo::git_init();
-    repo.write("TONKA", ITEMS);
+    repo.write_items_text(ITEMS);
     repo.write(
         "src/auth/webauthn.ts",
         "export function save() {\n  // TODO(auth-7f3k): validate challenge before saving\n}\n",
@@ -67,7 +67,7 @@ fn show_from_a_subfolder() {
 #[test]
 fn show_closed_item_from_history() {
     let repo = passkey_repo();
-    repo.write("TONKA", &ITEMS.replace("bill-2m9q  PDF invoices\n", ""));
+    repo.remove_item("bill-2m9q");
     repo.commit("pdf invoices\n\nWork: bill-2m9q");
     let run = repo.tonka(&["show", "bill-2m9q"]);
     assert_eq!(run.code, 0, "{}", run.stderr);
@@ -77,7 +77,7 @@ fn show_closed_item_from_history() {
 #[test]
 fn show_without_git() {
     let repo = Repo::plain();
-    repo.write("TONKA", ITEMS);
+    repo.write_items_text(ITEMS);
     repo.write("a.ts", "// TODO(bill-2m9q)\n");
     let run = repo.tonka(&["show", "bill-2m9q"]);
     assert_eq!(run.code, 0, "{}", run.stderr);
@@ -102,7 +102,7 @@ fn show_errors() {
 }
 
 #[test]
-fn new_creates_the_items_file() {
+fn new_creates_the_items_directory() {
     let repo = Repo::git_init();
     let run = repo.tonka(&[
         "new",
@@ -118,49 +118,55 @@ fn new_creates_the_items_file() {
     let id = run.stdout.strip_suffix('\n').unwrap();
     assert!(is_id_in("auth", id), "{id}");
     assert_eq!(
-        repo.read("TONKA"),
-        format!("# tonka 1\n{id}  Passkey login  @nil  | Store credentials.\n")
+        repo.read_item(id),
+        format!("{id}  Passkey login  @nil  | Store credentials.\n")
     );
+    assert_eq!(repo.read("TONKA/README"), tonka_core::items::README_CONTENT);
 }
 
 #[test]
-fn new_keeps_items_sorted() {
+fn new_writes_one_file_per_item() {
     let repo = Repo::git_init();
-    repo.write("TONKA", "# tonka 1\nmmm-0000  Middle\n");
-    let first = repo.tonka(&["new", "Later", "--area", "zzz"]).stdout;
+    repo.write_items_text("# tonka 1\nmmm-0000  Middle\n");
+    let first = repo
+        .tonka(&["new", "Later", "--area", "zzz"])
+        .stdout
+        .trim_end()
+        .to_owned();
     let second = repo
         .tonka(&["new", "Earlier", "--area", "aaa", "--json"])
         .stdout;
     let second: serde_json::Value = serde_json::from_str(&second).unwrap();
     assert_eq!(second["schema"], 1);
-    let first = first.trim_end();
     let second = second["id"].as_str().unwrap();
-    assert_eq!(
-        repo.read("TONKA"),
-        format!("# tonka 1\n{second}  Earlier\nmmm-0000  Middle\n{first}  Later\n")
-    );
+
+    let mut expected = vec![first.clone(), second.to_owned(), "mmm-0000".to_owned()];
+    expected.sort();
+    assert_eq!(repo.item_ids(), expected);
+    assert_eq!(repo.read_item(second), format!("{second}  Earlier\n"));
+    assert_eq!(repo.read_item(&first), format!("{first}  Later\n"));
+    assert_eq!(repo.read_item("mmm-0000"), "mmm-0000  Middle\n");
 }
 
 #[test]
 fn new_takes_the_area_from_the_folder() {
     let repo = Repo::git_init();
-    repo.write("TONKA", "# tonka 1\n");
     let run = repo.tonka_in("packages/billing/src", &["new", "PDF invoices"]);
     assert_eq!(run.code, 0, "{}", run.stderr);
     assert!(is_id_in("billing", run.stdout.trim_end()), "{}", run.stdout);
 }
 
 #[test]
+fn new_at_the_root_uses_the_repo_name() {
+    let repo = Repo::git_init();
+    let run = repo.tonka(&["new", "From the root"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(is_id_in("repo", run.stdout.trim_end()), "{}", run.stdout);
+}
+
+#[test]
 fn new_errors() {
     let repo = Repo::git_init();
-    repo.write("TONKA", "# tonka 1\n");
-
-    let run = repo.tonka(&["new", "No area here"]);
-    assert_eq!(run.code, 2);
-    assert_eq!(
-        run.stderr,
-        "tonka: cannot tell the area from the current directory, pass --area\n"
-    );
 
     let run = repo.tonka(&["new", "Title", "--area", "Bad-Area"]);
     assert_eq!(run.code, 2);
@@ -169,28 +175,61 @@ fn new_errors() {
     let run = repo.tonka(&["new", "a | b", "--area", "auth"]);
     assert_eq!(run.code, 2);
 
-    repo.write("TONKA", "# tonka 2\n");
+    repo.write("TONKA/README", "# tonka 3\n");
     let run = repo.tonka(&["new", "Title", "--area", "auth"]);
     assert_eq!(run.code, 2);
-    assert!(run.stderr.contains("version 2"), "{}", run.stderr);
-    assert_eq!(repo.read("TONKA"), "# tonka 2\n");
+    assert!(run.stderr.contains("version 3"), "{}", run.stderr);
+    assert_eq!(repo.read("TONKA/README"), "# tonka 3\n");
+}
+
+#[test]
+fn new_refuses_a_legacy_items_file() {
+    let repo = Repo::git_init();
+    repo.write("TONKA", "# tonka 1\nauth-7f3k  Old format\n");
+    let run = repo.tonka(&["new", "Title", "--area", "auth"]);
+    assert_eq!(run.code, 2);
+    assert!(run.stderr.contains("one file per item"), "{}", run.stderr);
+    assert_eq!(repo.read("TONKA"), "# tonka 1\nauth-7f3k  Old format\n");
 }
 
 #[test]
 fn new_ids_avoid_anchors() {
     let repo = Repo::git_init();
-    repo.write("TONKA", "# tonka 1\n");
+    repo.write_items(&[]);
     for _ in 0..20 {
         let run = repo.tonka(&["new", "Item", "--area", "a"]);
         assert_eq!(run.code, 0, "{}", run.stderr);
     }
-    let items = tonka_core::items::ItemsFile::parse(&repo.read("TONKA"));
-    let mut ids: Vec<_> = items.items().map(|(_, item)| item.id.clone()).collect();
+    let mut ids: Vec<_> = repo
+        .item_ids()
+        .into_iter()
+        .map(|id| tonka_core::id::Id::parse(&id).unwrap())
+        .collect();
     assert_eq!(ids.len(), 20);
     let sorted = ids.clone();
     ids.sort();
     ids.dedup();
     assert_eq!(ids, sorted, "ids must be unique and sorted");
+}
+
+#[test]
+fn concurrent_new_creates_two_items() {
+    let repo = Repo::git_init();
+    let mut first = repo.spawn_tonka(&["new", "One", "--area", "c"]);
+    let mut second = repo.spawn_tonka(&["new", "Two", "--area", "c"]);
+    assert!(first.wait().unwrap().success());
+    assert!(second.wait().unwrap().success());
+    assert_eq!(repo.item_ids().len(), 2);
+    assert_eq!(repo.tonka(&["lint"]).code, 0);
+}
+
+#[test]
+fn hidden_files_in_tonka_are_ignored() {
+    let repo = Repo::git_init();
+    repo.write_items(&["auth-7f3k  A"]);
+    repo.write("TONKA/.tmp123", "garbage\n");
+    let run = repo.tonka(&["lint"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
 }
 
 #[test]
@@ -210,17 +249,16 @@ fn lint_clean_repo() {
 #[test]
 fn lint_reports_problems() {
     let repo = Repo::git_init();
-    repo.write(
-        "TONKA",
-        "# tonka 1\nbill-2m9q  PDF invoices\nauth-7f3k  Passkey login\nauth-7f3k  Again\nnot an item\n",
-    );
+    repo.write_items(&["bill-2m9q  PDF invoices", "auth-7f3k  Passkey login"]);
+    repo.write("TONKA/other", "auth-7f3k  Again\n");
+    repo.write("TONKA/broken", "not an item\n");
     repo.write(
         "src/a.ts",
         "// TODO(gone-1234): closed long ago\n// FIXME(bill-2m9q): fine\n",
     );
     let run = repo.tonka(&["lint"]);
     assert_eq!(run.code, 1);
-    assert_eq!(run.stderr, "tonka: 5 problems\n");
+    assert_eq!(run.stderr, "tonka: 4 problems\n");
     assert_snapshot!(run.stdout);
 
     let run = repo.tonka(&["lint", "--json"]);
@@ -239,6 +277,33 @@ fn lint_without_items_file() {
         "a.ts:1:4: anchor auth-7f3k points to no open item in TONKA\n"
     );
     assert_eq!(run.stderr, "tonka: 1 problem\n");
+}
+
+#[test]
+fn discovery_does_not_leave_the_repository() {
+    let repo = Repo::git_init();
+    let parent = repo.path().parent().unwrap().to_path_buf();
+    std::fs::create_dir_all(parent.join("TONKA")).unwrap();
+    std::fs::write(
+        parent.join("TONKA/README"),
+        tonka_core::items::README_CONTENT,
+    )
+    .unwrap();
+    std::fs::write(
+        parent.join("TONKA/parent-0000"),
+        "parent-0000  From the parent\n",
+    )
+    .unwrap();
+
+    let run = repo.tonka(&["ls"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(run.stdout, "");
+
+    let run = repo.tonka(&["new", "Inside", "--area", "repo"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let id = run.stdout.trim_end();
+    assert!(repo.has_item(id), "{id}");
+    assert!(!parent.join("TONKA").join(id).exists());
 }
 
 #[test]

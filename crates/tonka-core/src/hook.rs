@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use crate::git::Git;
 use crate::id::{Id, SUFFIX_LEN};
-use crate::items::{FILE_NAME, ItemsFile};
+use crate::items::FILE_NAME;
 use crate::workspace::Workspace;
 use crate::{Error, Result};
 
@@ -102,11 +102,11 @@ pub fn commit_msg(workspace: &Workspace, git: &dyn Git, message_file: &Path) -> 
     };
     let open_now = workspace
         .load_items()?
-        .is_some_and(|file| file.get(&id).is_some());
+        .is_some_and(|items| items.get(&id).is_some());
     let open_at_head = || -> Result<bool> {
         Ok(git
-            .show_file("HEAD", FILE_NAME)?
-            .is_some_and(|content| ItemsFile::parse(&content).get(&id).is_some()))
+            .show_file("HEAD", &format!("{FILE_NAME}/{id}"))?
+            .is_some())
     };
     if !open_now && !open_at_head()? {
         return Ok(None);
@@ -152,6 +152,7 @@ fn is_empty_message(message: &str, comment: &str) -> bool {
 mod tests {
     use super::*;
     use crate::fake::FakeGit;
+    use crate::items::{README_CONTENT, README_NAME};
 
     #[test]
     fn finds_the_id_in_a_branch_name() {
@@ -190,7 +191,16 @@ mod tests {
 
     fn workspace_with(items: &str) -> (tempfile::TempDir, Workspace) {
         let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join(FILE_NAME), items).unwrap();
+        let items_dir = dir.path().join(FILE_NAME);
+        fs::create_dir(&items_dir).unwrap();
+        fs::write(items_dir.join(README_NAME), README_CONTENT).unwrap();
+        for line in items
+            .lines()
+            .filter(|line| !line.starts_with('#') && !line.trim().is_empty())
+        {
+            let item = crate::items::parse_item_line(line).unwrap();
+            fs::write(items_dir.join(item.id.as_str()), format!("{line}\n")).unwrap();
+        }
         let workspace = Workspace::new(dir.path());
         (dir, workspace)
     }
@@ -224,8 +234,8 @@ mod tests {
         };
         assert!(run(&git, &workspace, "close\n").is_none());
         git.files.insert(
-            "HEAD:TONKA".into(),
-            "# tonka 1\nauth-7f3k  Passkey login\n".into(),
+            "HEAD:TONKA/auth-7f3k".into(),
+            "auth-7f3k  Passkey login\n".into(),
         );
         assert!(run(&git, &workspace, "close\n").is_some());
     }

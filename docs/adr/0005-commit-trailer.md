@@ -1,6 +1,6 @@
 # ADR-0005: Link commits with a `Work:` trailer
 
-Status: proposed
+Status: accepted
 Date: 2026-11-11
 
 ## Context

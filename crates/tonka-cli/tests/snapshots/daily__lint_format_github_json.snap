@@ -2,4 +2,4 @@
 source: crates/tonka-cli/tests/daily.rs
 expression: run.stdout
 ---
-{"schema":1,"problems":[{"path":"src/old.ts","line":2,"column":4,"rule":"unknown-anchor","message":"anchor new-1234 points to no open item in TONKA"},{"path":"src/untracked.ts","line":1,"column":4,"rule":"unknown-anchor","message":"anchor new-9999 points to no open item in TONKA"},{"path":"be2815f","line":null,"column":null,"rule":"unknown-trailer","message":"Work: trailer points to new-5678, which was never an item"}]}
+{"schema":1,"problems":[{"path":"src/old.ts","line":2,"column":4,"rule":"unknown-anchor","message":"anchor new-1234 points to no open item in TONKA"},{"path":"src/untracked.ts","line":1,"column":4,"rule":"unknown-anchor","message":"anchor new-9999 points to no open item in TONKA"},{"path":"de2a2c7","line":null,"column":null,"rule":"unknown-trailer","message":"Work: trailer points to new-5678, which was never an item"}]}

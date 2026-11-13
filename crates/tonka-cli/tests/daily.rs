@@ -14,7 +14,7 @@ bill-2m9q  PDF invoices  @ana @nil
 
 fn repo() -> Repo {
     let repo = Repo::git_init();
-    repo.write("TONKA", ITEMS);
+    repo.write_items_text(ITEMS);
     repo.write(
         "src/auth/webauthn.ts",
         "// TODO(auth-7f3k): validate challenge\n// FIXME(auth-7f3k): store counter\n",
@@ -54,7 +54,7 @@ fn done_refuses_while_anchors_remain() {
     assert_eq!(run.code, 2);
     assert_eq!(run.stdout, "");
     assert_snapshot!(run.stderr);
-    assert_eq!(repo.read("TONKA"), ITEMS);
+    assert_eq!(repo.item_ids(), ["auth-7f3k", "auth-zzzz", "bill-2m9q"]);
 }
 
 #[test]
@@ -67,7 +67,7 @@ fn done_closes_and_ls_done_lists() {
         "{}",
         run.stderr
     );
-    assert!(!repo.read("TONKA").contains("auth-zzzz"));
+    assert!(!repo.has_item("auth-zzzz"));
     repo.commit("drop session timeout\n\nWork: auth-zzzz");
 
     repo.write("src/bill/pdf.ts", "// totals rendered\n");
@@ -151,6 +151,51 @@ fn lint_changed_only_reports_new_problems() {
 
     let explicit = repo.tonka(&["lint", "--changed", "--base", "main"]);
     assert_eq!(explicit.stdout, run.stdout);
+}
+
+#[test]
+fn lint_changed_catches_anchors_orphaned_by_a_manual_close() {
+    let repo = repo();
+    repo.git(&["checkout", "-q", "-b", "auth-7f3k-passkeys"]);
+    repo.remove_item("auth-7f3k");
+    repo.commit("drop item by hand");
+    let run = repo.tonka(&["lint", "--changed"]);
+    assert_eq!(run.code, 1, "{}", run.stderr);
+    assert!(
+        run.stdout
+            .contains("anchor auth-7f3k points to no open item"),
+        "{}",
+        run.stdout
+    );
+    assert_eq!(run.stderr, "tonka: 2 problems\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn done_refuses_when_the_scan_has_warnings() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let repo = repo();
+    let dir = repo.path().join("locked");
+    std::fs::create_dir(&dir).unwrap();
+    let file = dir.join("secret.ts");
+    std::fs::write(&file, "// TODO(auth-zzzz)\n").unwrap();
+    let mut permissions = std::fs::metadata(&file).unwrap().permissions();
+    permissions.set_mode(0o000);
+    std::fs::set_permissions(&file, permissions).unwrap();
+
+    let run = repo.tonka(&["done", "auth-zzzz"]);
+    assert_eq!(run.code, 2, "{}", run.stderr);
+    assert!(
+        run.stderr.contains("could not read every file"),
+        "{}",
+        run.stderr
+    );
+    assert!(repo.has_item("auth-zzzz"));
+
+    let mut permissions = std::fs::metadata(&file).unwrap().permissions();
+    permissions.set_mode(0o644);
+    std::fs::set_permissions(&file, permissions).unwrap();
 }
 
 #[test]

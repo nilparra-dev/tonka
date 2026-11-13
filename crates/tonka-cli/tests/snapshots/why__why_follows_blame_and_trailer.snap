@@ -1,0 +1,5 @@
+---
+source: crates/tonka-cli/tests/why.rs
+expression: run.stdout
+---
+auth-7f3k  Passkey login  (open)  ebe61b6 add line

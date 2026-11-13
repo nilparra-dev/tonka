@@ -70,7 +70,7 @@ flowchart LR
 - One binary, no daemon, no persistent index. Scanning uses the ripgrep crates. A cache comes only if the performance budget is broken.
 - Output is compact by default: one line per result, `file:line` paths, no decoration. `--json` is there for scripts.
 - Data goes to stdout and messages to stderr. Exit codes are documented: 0 success, 1 lint found problems, 2 usage or environment error.
-- Agents find out about it from one line in `AGENTS.md` that says to run `tonka help agents`, or from a skill. `tonka help agents` prints about ten lines of usage written for an agent, so the cost is only paid when the agent needs it.
+- Agents find out from the section `tonka init` adds to `AGENTS.md`, or from the `tonka` skill. `tonka help agents` prints about fifteen lines of usage written for an agent, so the cost is only paid when the agent needs it.
 
 The text output and the JSON output are a contract with agents and scripts. See [ADR-0006](docs/adr/0006-output-contract.md).
 
@@ -148,6 +148,19 @@ TONKA/
 - `tonka lint` fails on duplicate IDs, file names that don't match their item, and files that don't parse.
 - There is no `.gitattributes` trick and no reliance on `merge=union`, which hosted PR merges ignore.
 
+`tonka init` creates the directory and appends a small section to `AGENTS.md`:
+
+```md
+## Work tracking
+
+This repository uses tonka. Load the `tonka` skill or run `tonka help agents`
+before creating, closing, or linking tracked work.
+```
+
+That section is the per-project activation marker. The global agent instructions only need to say that a repository with `TONKA/` uses tonka and that the `tonka` skill has the workflow. `tonka init` is idempotent and preserves the rest of `AGENTS.md`.
+
+See [ADR-0008](docs/adr/0008-agent-activation.md).
+
 The directory is called `TONKA`, in capitals and without an extension, like `README` or `LICENSE`. It stays visible at the root, so people notice it in a repo listing and in PR diffs. `TODO` was ruled out because many repos already have one, and a hidden `.tonka` would be easy to miss.
 
 The one-line file is intentionally not a task file: no description block, no checklist, no per-item folder. The line is enough for `ls` and `show`; the plan stays in the code and the design stays in the PR or ADR.
@@ -184,6 +197,7 @@ See [ADR-0003](docs/adr/0003-id-format.md).
 
 | Command | What it does |
 |---|---|
+| `tonka init` | Creates `TONKA/` and adds the work-tracking section to `AGENTS.md` |
 | `tonka new "title" [--area auth]` | Creates an item and prints its ID. The area defaults to the current folder, then to the repo name |
 | `tonka ls [--area] [--done]` | Lists open items with their anchor count. `--done` lists closed ones from git history |
 | `tonka show <id>` | Description, anchors and commits for one item |
@@ -220,7 +234,7 @@ It rewrites other people's code, so it is careful by default.
 | Piece | Context cost |
 |---|---|
 | CLI | Zero until called |
-| `AGENTS.md` line | One line, pointing to `tonka help agents` |
+| `AGENTS.md` section | A few lines added by `tonka init`, pointing to `tonka help agents` or the skill |
 | TODOs with IDs | Zero, they are already in the files the agent reads |
 | Items directory | Zero unless the agent reads it |
 | Commit trailers | Zero |
@@ -267,6 +281,7 @@ The `Git` trait is implemented by shelling out to `git` at first. Tests use a fa
 - Merge tests with real git in a temp directory: two branches add different items, close adjacent items, add next to a closed item, edit the same item and close it. Different items must merge cleanly; the same item must conflict.
 - `why` tests with real git: a normal commit, a renamed file, a squash merge and a commit without a trailer.
 - Workspace tests: discovery stays inside the git root, two `tonka new` runs in one worktree do not lose an item, and item files are readable.
+- `init` tests: a new `AGENTS.md`, an existing file with content, a second run that changes nothing, and JSON output.
 - `lint --changed` tests: a changed line, an untracked file, a deleted item file that orphans an anchor, and a scan warning.
 - Scanner tests over a fixture tree with CRLF files, non-UTF-8 files, UTF-16, ignored paths, binary files and the `TONKA/` directory.
 - The performance benchmark above, run in CI on Ubuntu.
@@ -300,7 +315,7 @@ Before any LSP, document the regex for TODO Tree and similar extensions so ancho
 
 1. **Walking skeleton.** Done. Items directory with a version header, anchor scanner, `new`, `show` and `lint`, running in the CI of the `tonka` repo.
 2. **Daily use.** Done. `ls`, `done`, trailers in `show`, `hook install`, `help agents`, `lint --changed` and `--format github`.
-3. **Adoption.** In progress. `why` and one file per item are done. Still to do: `adopt`, an agent skill and an `AGENTS.md` snippet, a pre-commit hook and a CI example, release binaries and package managers.
+3. **Adoption.** In progress. `why`, one file per item, `init`, the `AGENTS.md` snippet and the agent skill are done. Still to do: `adopt`, a pre-commit hook and a CI example, release binaries and package managers.
 4. **Only if people ask.** A thin MCP wrapper, an LSP, sync with GitHub Issues, a scan cache.
 
 ## Open questions

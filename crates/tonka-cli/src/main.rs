@@ -46,6 +46,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Create TONKA/ and add the work-tracking section to AGENTS.md.
+    Init,
     /// Create an item and print its ID.
     New {
         /// One-line title.
@@ -155,6 +157,10 @@ fn run(cli: Cli) -> Result<ExitCode, Error> {
     let json = cli.json;
 
     match cli.command {
+        Command::Init => {
+            let init = workspace.init()?;
+            emit(&output::init(&init, workspace.root(), json));
+        }
         Command::New {
             title,
             area,

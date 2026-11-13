@@ -21,6 +21,25 @@ use crate::{Error, Result};
 /// How many IDs to try when a concurrent writer creates the same item file.
 const MAX_ATTEMPTS: usize = 100;
 
+/// The line `tonka init` adds to `AGENTS.md`. It is also the marker that makes
+/// the command idempotent.
+const AGENTS_FILE: &str = "AGENTS.md";
+const AGENTS_MARKER: &str = "This repository uses tonka.";
+const AGENTS_SECTION: &str = "\
+## Work tracking
+
+This repository uses tonka. Load the `tonka` skill or run `tonka help agents` \
+before creating, closing, or linking tracked work.
+";
+
+/// The result of `Workspace::init`.
+#[derive(Clone, Debug)]
+pub struct Init {
+    pub items_path: PathBuf,
+    pub agents_path: PathBuf,
+    pub agents_changed: bool,
+}
+
 /// The result of `Workspace::close_item`.
 #[derive(Clone, Debug)]
 pub enum Closed {
@@ -155,6 +174,41 @@ impl Workspace {
     /// Scans only the given paths, relative to the root.
     pub fn scan_paths(&self, paths: &[String]) -> Scan {
         scan::scan_paths(&self.root, paths)
+    }
+
+    /// Creates `TONKA/` and adds the work-tracking section to `AGENTS.md`.
+    /// Running it twice does not duplicate the section.
+    pub fn init(&self) -> Result<Init> {
+        self.ensure_items_dir()?;
+        // Refuse a legacy file or an unknown format before touching AGENTS.md.
+        self.writable_items()?;
+
+        let agents_path = self.root.join(AGENTS_FILE);
+        let existing = match fs::read_to_string(&agents_path) {
+            Ok(content) => content,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => String::new(),
+            Err(err) => return Err(Error::io(&agents_path, err)),
+        };
+        let items_path = self.items_path();
+        let changed = !existing.contains(AGENTS_MARKER);
+        if changed {
+            let mut content = existing;
+            if content.is_empty() {
+                content.push_str("# Agent instructions\n\n");
+            } else {
+                if !content.ends_with('\n') {
+                    content.push('\n');
+                }
+                content.push('\n');
+            }
+            content.push_str(AGENTS_SECTION);
+            fs::write(&agents_path, content).map_err(|err| Error::io(&agents_path, err))?;
+        }
+        Ok(Init {
+            items_path,
+            agents_path,
+            agents_changed: changed,
+        })
     }
 
     /// The area for an item created from `cwd`, derived from its path under

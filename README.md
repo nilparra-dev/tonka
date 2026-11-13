@@ -15,6 +15,13 @@ Release binaries and package managers are planned. The binary is `tonka`, the cr
 ## Use
 
 ```text
+$ cd mi-proyecto
+$ tonka init
+ready TONKA/
+updated AGENTS.md
+next: tonka new "First task"
+      tonka hook install
+
 $ tonka new "Passkey login" --area auth
 auth-7f3k
 
@@ -33,6 +40,8 @@ anchors 1
   src/auth/webauthn.ts:1  TODO validate challenge before saving
 commits 0
 ```
+
+`tonka init` creates `TONKA/` and adds the work-tracking section to `AGENTS.md`, so agents know the project uses tonka.
 
 When the work is done, delete the TODO and close the item:
 
@@ -61,7 +70,7 @@ $ tonka hook install
 
 ### For coding agents
 
-`tonka help agents` prints a short guide. One line in `AGENTS.md` is enough to point an agent at it.
+`tonka init` adds the work-tracking section to `AGENTS.md`, so the project announces that it uses tonka. `tonka help agents` prints a short guide. If the global `tonka` skill is installed, the agent loads the full workflow when it sees a `TONKA/` directory.
 
 ## The `TONKA/` directory
 
@@ -88,7 +97,7 @@ The scanner finds `TODO(id)`, `FIXME(id)` and `HACK(id)` in any text file, respe
 
 ## Status
 
-Early, and used on its own repository. `tonka why` is in place. `tonka adopt`, an agent skill, release binaries and package managers are next. See [DESIGN.md](DESIGN.md) and [docs/adr](docs/adr/).
+Early, and used on its own repository. `tonka why` and `tonka init` are in place. `tonka adopt`, release binaries and package managers are next. See [DESIGN.md](DESIGN.md) and [docs/adr](docs/adr/).
 
 ## License
 

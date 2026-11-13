@@ -184,6 +184,64 @@ fn new_errors() {
 }
 
 #[test]
+fn init_creates_items_and_agents() {
+    let repo = Repo::git_init();
+    let run = repo.tonka(&["init"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(
+        run.stdout,
+        "ready TONKA/\nupdated AGENTS.md\nnext: tonka new \"First task\"\n      tonka hook install\n"
+    );
+    assert_eq!(repo.read("TONKA/README"), tonka_core::items::README_CONTENT);
+    let agents = repo.read("AGENTS.md");
+    assert!(agents.starts_with("# Agent instructions\n\n## Work tracking\n"));
+    assert!(agents.contains("This repository uses tonka."));
+    assert_eq!(repo.tonka(&["lint"]).code, 0);
+}
+
+#[test]
+fn init_keeps_existing_agents_and_is_idempotent() {
+    let repo = Repo::git_init();
+    repo.write("AGENTS.md", "# Existing\n\nKeep this.\n");
+    let first = repo.tonka(&["init"]);
+    assert_eq!(first.code, 0, "{}", first.stderr);
+    let agents = repo.read("AGENTS.md");
+    assert!(agents.starts_with("# Existing\n\nKeep this.\n"));
+    assert_eq!(agents.matches("This repository uses tonka.").count(), 1);
+
+    let second = repo.tonka(&["init"]);
+    assert_eq!(second.code, 0, "{}", second.stderr);
+    assert_eq!(
+        second.stdout,
+        "ready TONKA/\nkept AGENTS.md\nnext: tonka new \"First task\"\n      tonka hook install\n"
+    );
+    assert_eq!(repo.read("AGENTS.md"), agents);
+}
+
+#[test]
+fn init_works_without_git_and_has_json() {
+    let repo = Repo::plain();
+    let run = repo.tonka(&["init", "--json"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(
+        run.stdout,
+        "{\"schema\":1,\"items\":\"TONKA\",\"agents\":\"AGENTS.md\",\"agents_changed\":true}\n"
+    );
+    assert!(repo.path().join("TONKA/README").is_file());
+    assert!(repo.path().join("AGENTS.md").is_file());
+}
+
+#[test]
+fn init_refuses_a_legacy_items_file() {
+    let repo = Repo::git_init();
+    repo.write("TONKA", "# tonka 1\nauth-7f3k  Old format\n");
+    let run = repo.tonka(&["init"]);
+    assert_eq!(run.code, 2);
+    assert!(run.stderr.contains("one file per item"), "{}", run.stderr);
+    assert!(!repo.path().join("AGENTS.md").exists());
+}
+
+#[test]
 fn new_refuses_a_legacy_items_file() {
     let repo = Repo::git_init();
     repo.write("TONKA", "# tonka 1\nauth-7f3k  Old format\n");

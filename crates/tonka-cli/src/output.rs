@@ -24,13 +24,14 @@ tonka tracks work in three places: TODO(<id>) comments in the code, one file
 per open item in TONKA/, and \"Work: <id>\" trailers in commits.
 An id is an area, a dash and 4 characters, like auth-7f3k.
 
-tonka show <id>             title, description, anchors (file:line), commits
-tonka why <file:line>       item behind a line, from git blame and Work: trailers
-tonka ls [--area A]         open items: id, anchor count, title, owners
-tonka ls --done             closed items: id, closing commit, title, owners
-tonka new \"title\" [--area A]  create an item and print its id
-tonka done <id>             close an item; fails while its TODO comments remain
-tonka lint [--changed]      check anchors, TONKA/ and trailers; exit 1 on problems
+tonka show <id>              title, description, anchors (file:line), commits
+tonka why <file:line>        item behind a line, from git blame and Work: trailers
+tonka ls [--area A]          open items: id, anchor count, title, owners
+tonka ls --done              closed items: id, closing commit, title, owners
+tonka init                   create TONKA/ and add the work-tracking line to AGENTS.md
+tonka new \"title\" [--area A] create an item and print its id
+tonka done <id>              close an item; fails while its TODO comments remain
+tonka lint [--changed]       check anchors, TONKA/ and trailers; exit 1 on problems
 
 Plan a change by writing `TODO(<id>): <step>` comments where each change goes,
 and delete each one when its step is done. Commits on a branch named <id>-topic
@@ -42,6 +43,37 @@ pub fn new_item(item: &Item, as_json: bool) -> String {
         return to_line(json!({ "schema": SCHEMA, "id": item.id.as_str() }));
     }
     format!("{}\n", item.id)
+}
+
+pub fn init(report: &tonka_core::workspace::Init, root: &Path, as_json: bool) -> String {
+    let items = report
+        .items_path
+        .strip_prefix(root)
+        .unwrap_or(&report.items_path)
+        .to_string_lossy()
+        .replace('\\', "/");
+    let agents = report
+        .agents_path
+        .strip_prefix(root)
+        .unwrap_or(&report.agents_path)
+        .to_string_lossy()
+        .replace('\\', "/");
+    if as_json {
+        return to_line(json!({
+            "schema": SCHEMA,
+            "items": items,
+            "agents": agents,
+            "agents_changed": report.agents_changed,
+        }));
+    }
+    let action = if report.agents_changed {
+        "updated"
+    } else {
+        "kept"
+    };
+    format!(
+        "ready {items}/\n{action} {agents}\nnext: tonka new \"First task\"\n      tonka hook install\n"
+    )
 }
 
 /// ```text

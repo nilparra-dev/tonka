@@ -1,1 +1,5 @@
-Use `tonka` for work tracking in this repo. Run `tonka help agents` for the short guide.
+# Agent instructions
+
+## Work tracking
+
+This repository uses tonka. Load the `tonka` skill or run `tonka help agents` before creating, closing, or linking tracked work.

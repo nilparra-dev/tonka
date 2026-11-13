@@ -174,6 +174,7 @@ fn new_errors() {
 
     let run = repo.tonka(&["new", "a | b", "--area", "auth"]);
     assert_eq!(run.code, 2);
+    assert!(!repo.path().join("TONKA").exists());
 
     repo.write("TONKA/README", "# tonka 3\n");
     let run = repo.tonka(&["new", "Title", "--area", "auth"]);

@@ -182,7 +182,6 @@ impl Workspace {
         if !id::is_area(area) {
             return Err(id::invalid_area(area));
         }
-        self.ensure_items_dir()?;
         let items = self.writable_items()?.unwrap_or_else(Items::empty);
         let mut taken: HashSet<String> = items
             .stored()
@@ -199,6 +198,7 @@ impl Workspace {
         for _ in 0..MAX_ATTEMPTS {
             let id = Id::generate(area, |candidate| taken.contains(candidate))?;
             let item = Item::new(id, title, owners, description)?;
+            self.ensure_items_dir()?;
             match self.write_new_item(&item) {
                 Ok(()) => return Ok(item),
                 Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {

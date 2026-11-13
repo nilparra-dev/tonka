@@ -9,7 +9,7 @@ rust-version = "1.88"
 license = "MIT"
 
 [workspace.dependencies]
-tonka-core = { path = "crates/tonka-core" }
+tonka-core = { path = "crates/tonka-core", version = "0.1.0" }
 clap = { version = "4", features = ["derive"] }
 grep-regex = "0.1"
 grep-searcher = "0.1"

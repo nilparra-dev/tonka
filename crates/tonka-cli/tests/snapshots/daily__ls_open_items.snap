@@ -1,0 +1,7 @@
+---
+source: crates/tonka-cli/tests/daily.rs
+expression: run.stdout
+---
+auth-7f3k  2  Passkey login  @nil
+auth-zzzz  0  Session timeout
+bill-2m9q  1  PDF invoices  @ana @nil

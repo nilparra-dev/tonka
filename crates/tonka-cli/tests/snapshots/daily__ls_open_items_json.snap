@@ -1,0 +1,5 @@
+---
+source: crates/tonka-cli/tests/daily.rs
+expression: run.stdout
+---
+{"schema":1,"items":[{"id":"auth-7f3k","status":"open","title":"Passkey login","owners":["nil"],"description":"Store WebAuthn credentials per user, fall back to password.","anchors":2},{"id":"auth-zzzz","status":"open","title":"Session timeout","owners":[],"description":null,"anchors":0}]}

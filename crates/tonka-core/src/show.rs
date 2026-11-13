@@ -1,0 +1,178 @@
+//! `tonka show`: the full state of one item, computed from the items file,
+//! the anchors and git history.
+
+use crate::Result;
+use crate::git::{Commit, Git};
+use crate::history::ItemsHistory;
+use crate::id::Id;
+use crate::items::{Item, ItemsFile};
+use crate::scan::Anchor;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    /// In the items file.
+    Open,
+    /// Not in the items file, but found in its git history.
+    Done,
+    /// Not in the items file or its history, but anchors or commits use it.
+    Unknown,
+}
+
+impl Status {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Status::Open => "open",
+            Status::Done => "done",
+            Status::Unknown => "unknown",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Report {
+    pub id: Id,
+    pub status: Status,
+    /// `None` when the status is `Unknown`.
+    pub item: Option<Item>,
+    pub anchors: Vec<Anchor>,
+    /// Newest first.
+    pub commits: Vec<Commit>,
+}
+
+/// Builds the report for `id`, or `None` if nothing anywhere mentions it.
+/// `history` limits how many commits are read for trailers, `None` reads all
+/// of them. The items file history is always read in full, since it is short
+/// and a closed item can be old.
+pub fn build(
+    id: &Id,
+    items: Option<&ItemsFile>,
+    anchors: &[Anchor],
+    git: &dyn Git,
+    history: Option<usize>,
+) -> Result<Option<Report>> {
+    let anchors: Vec<Anchor> = anchors.iter().filter(|a| &a.id == id).cloned().collect();
+    let commits: Vec<Commit> = git
+        .log(None, history)?
+        .into_iter()
+        .filter(|c| c.work.iter().any(|w| w == id.as_str()))
+        .collect();
+
+    let (status, item) = match items.and_then(|file| file.get(id)) {
+        Some(item) => (Status::Open, Some(item.clone())),
+        None => match ItemsHistory::read(git, None)?.closed_item(id) {
+            Some(closed) => (Status::Done, Some(closed.item)),
+            None => (Status::Unknown, None),
+        },
+    };
+
+    if status == Status::Unknown && anchors.is_empty() && commits.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(Report {
+        id: id.clone(),
+        status,
+        item,
+        anchors,
+        commits,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fake::FakeGit;
+    use crate::git::FileChange;
+
+    fn commit(hash: &str, work: &[&str]) -> Commit {
+        Commit {
+            hash: hash.into(),
+            subject: format!("subject {hash}"),
+            work: work.iter().map(|w| w.to_string()).collect(),
+        }
+    }
+
+    fn id(s: &str) -> Id {
+        Id::parse(s).unwrap()
+    }
+
+    fn anchor(path: &str, id_text: &str) -> Anchor {
+        Anchor {
+            path: path.into(),
+            line: 1,
+            column: 1,
+            kind: "TODO".into(),
+            id: id(id_text),
+            text: String::new(),
+        }
+    }
+
+    #[test]
+    fn open_item_with_anchors_and_commits() {
+        let git = FakeGit {
+            commits: vec![
+                commit("c3", &["auth-7f3k"]),
+                commit("c2", &["bill-2m9q"]),
+                commit("c1", &["bill-2m9q", "auth-7f3k"]),
+            ],
+            ..FakeGit::default()
+        };
+        let items = ItemsFile::parse("# tonka 1\nauth-7f3k  Passkey login\n");
+        let anchors = [anchor("a.ts", "auth-7f3k"), anchor("b.ts", "bill-2m9q")];
+        let report = build(&id("auth-7f3k"), Some(&items), &anchors, &git, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(report.status, Status::Open);
+        assert_eq!(report.item.unwrap().title, "Passkey login");
+        assert_eq!(report.anchors.len(), 1);
+        let hashes: Vec<_> = report.commits.iter().map(|c| c.hash.as_str()).collect();
+        assert_eq!(hashes, ["c3", "c1"]);
+    }
+
+    #[test]
+    fn history_limit_is_passed_to_git() {
+        let git = FakeGit {
+            commits: vec![commit("c2", &[]), commit("c1", &["auth-7f3k"])],
+            ..FakeGit::default()
+        };
+        let items = ItemsFile::parse("# tonka 1\nauth-7f3k  Passkey login\n");
+        let report = build(&id("auth-7f3k"), Some(&items), &[], &git, Some(1))
+            .unwrap()
+            .unwrap();
+        assert!(report.commits.is_empty());
+    }
+
+    #[test]
+    fn closed_item_comes_from_history() {
+        let git = FakeGit {
+            items_history: vec![FileChange {
+                hash: "c1".into(),
+                removed: vec!["bill-2m9q  PDF invoices".into()],
+                ..FileChange::default()
+            }],
+            ..FakeGit::default()
+        };
+        let items = ItemsFile::parse("# tonka 1\n");
+        let report = build(&id("bill-2m9q"), Some(&items), &[], &git, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(report.status, Status::Done);
+        assert_eq!(report.item.unwrap().title, "PDF invoices");
+    }
+
+    #[test]
+    fn unknown_item_needs_some_trace() {
+        let git = FakeGit::default();
+        assert!(
+            build(&id("zzz-0000"), None, &[], &git, None)
+                .unwrap()
+                .is_none()
+        );
+
+        let anchors = [anchor("a.ts", "zzz-0000")];
+        let report = build(&id("zzz-0000"), None, &anchors, &git, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(report.status, Status::Unknown);
+        assert!(report.item.is_none());
+    }
+}

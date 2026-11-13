@@ -1,0 +1,42 @@
+# ADR-0006: Text and JSON output are a versioned contract
+
+Status: proposed
+Date: 2026-11-11
+
+## Context
+
+Agents read the compact text output of `tonka` and scripts read `--json`. Once enough people use it, any visible change to the output breaks somebody (Hyrum's law). An agent that learned the format from `tonka help agents` or a skill will keep expecting it.
+
+## Decision drivers
+
+- Agents can rely on the format between versions.
+- The format can still evolve.
+- Works with existing CLI conventions and CI tools.
+
+## Considered options
+
+1. Treat output as free-form and change it whenever it helps.
+2. Freeze the text and JSON formats per major version, with tests that catch any change.
+
+## Decision
+
+Option 2.
+
+- The text output of each command is specified in the docs and covered by snapshot tests. Changing it is a breaking change.
+- Every JSON document has a top-level `"schema": 1`. Adding fields is allowed. Removing or renaming them bumps the schema.
+- Data goes to stdout, messages to stderr.
+- Exit codes: 0 success, 1 `lint` found problems, 2 usage or environment error.
+- `lint` prints `file:line:col: message`, and `--format github` prints GitHub Actions annotations.
+- Colour only on a TTY, and never when `NO_COLOR` is set.
+
+These follow the Command Line Interface Guidelines (clig.dev).
+
+## Consequences
+
+Good: agents and scripts can depend on the output, and changes are deliberate and visible in review.
+
+Bad, accepted: small cosmetic improvements to the text output wait for a major version.
+
+## Revisit when
+
+The principle stays. Specific formats change through new ADRs that supersede this one.

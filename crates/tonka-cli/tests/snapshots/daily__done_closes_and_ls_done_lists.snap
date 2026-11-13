@@ -1,0 +1,6 @@
+---
+source: crates/tonka-cli/tests/daily.rs
+expression: run.stdout
+---
+auth-zzzz  eb941d6  Session timeout
+bill-2m9q  5483842  PDF invoices  @ana @nil

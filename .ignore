@@ -1,0 +1,5 @@
+# Paths the tonka scanner skips. They contain example anchors, not real work.
+/DESIGN.md
+/docs/
+/crates/tonka-core/tests/
+/crates/tonka-cli/tests/

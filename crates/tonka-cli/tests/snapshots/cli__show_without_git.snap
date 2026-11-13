@@ -1,0 +1,8 @@
+---
+source: crates/tonka-cli/tests/cli.rs
+expression: run.stdout
+---
+bill-2m9q open  PDF invoices
+anchors 1
+  a.ts:1  TODO
+commits 0

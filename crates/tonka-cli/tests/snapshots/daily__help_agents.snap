@@ -1,0 +1,18 @@
+---
+source: crates/tonka-cli/tests/daily.rs
+expression: run.stdout
+---
+tonka tracks work in three places: TODO(<id>) comments in the code, one line
+per open item in the TONKA file, and "Work: <id>" trailers in commits.
+An id is an area, a dash and 4 characters, like auth-7f3k.
+
+tonka show <id>             title, description, anchors (file:line), commits
+tonka ls [--area A]         open items: id, anchor count, title, owners
+tonka ls --done             closed items: id, closing commit, title, owners
+tonka new "title" --area A  create an item and print its id
+tonka done <id>             close an item; fails while its TODO comments remain
+tonka lint [--changed]      check anchors, TONKA and trailers; exit 1 on problems
+
+Plan a change by writing `TODO(<id>): <step>` comments where each change goes,
+and delete each one when its step is done. Commits on a branch named <id>-topic
+get the trailer from the hook (tonka hook install). Every command takes --json.

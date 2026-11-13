@@ -1,0 +1,19 @@
+[package]
+name = "tonka-cli"
+description = "Track work where it lives in the code."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "tonka"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+serde_json.workspace = true
+tonka-core.workspace = true
+
+[dev-dependencies]
+insta.workspace = true
+tempfile.workspace = true

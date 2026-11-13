@@ -1,0 +1,303 @@
+//! Text and JSON output. Both are a contract with agents and scripts
+//! (ADR-0006): any change here has to show up in a reviewed snapshot diff.
+//! Every JSON document carries `"schema": 1`.
+
+use std::fmt::Write;
+use std::path::Path;
+
+use serde_json::{Value, json};
+use tonka_core::history::ClosedItem;
+use tonka_core::hook::Installed;
+use tonka_core::id::Id;
+use tonka_core::items::Item;
+use tonka_core::lint::Problem;
+use tonka_core::list::OpenItem;
+use tonka_core::scan::Anchor;
+use tonka_core::show::Report;
+
+const SCHEMA: u32 = 1;
+
+/// `tonka help agents`. Agents read this once and then rely on it, so it is
+/// part of the output contract too.
+pub const AGENT_GUIDE: &str = "\
+tonka tracks work in three places: TODO(<id>) comments in the code, one line
+per open item in the TONKA file, and \"Work: <id>\" trailers in commits.
+An id is an area, a dash and 4 characters, like auth-7f3k.
+
+tonka show <id>             title, description, anchors (file:line), commits
+tonka ls [--area A]         open items: id, anchor count, title, owners
+tonka ls --done             closed items: id, closing commit, title, owners
+tonka new \"title\" --area A  create an item and print its id
+tonka done <id>             close an item; fails while its TODO comments remain
+tonka lint [--changed]      check anchors, TONKA and trailers; exit 1 on problems
+
+Plan a change by writing `TODO(<id>): <step>` comments where each change goes,
+and delete each one when its step is done. Commits on a branch named <id>-topic
+get the trailer from the hook (tonka hook install). Every command takes --json.
+";
+
+pub fn new_item(item: &Item, as_json: bool) -> String {
+    if as_json {
+        return to_line(json!({ "schema": SCHEMA, "id": item.id.as_str() }));
+    }
+    format!("{}\n", item.id)
+}
+
+/// ```text
+/// auth-7f3k  3  Passkey login  @nil
+/// bill-2m9q  0  PDF invoices
+/// ```
+pub fn ls_open(items: &[OpenItem], as_json: bool) -> String {
+    if as_json {
+        return to_line(json!({
+            "schema": SCHEMA,
+            "items": items.iter().map(|o| {
+                let mut value = item_json(&o.item, "open");
+                value["anchors"] = json!(o.anchors);
+                value
+            }).collect::<Vec<_>>(),
+        }));
+    }
+    let id_width = width(items.iter().map(|o| o.item.id.as_str().len()));
+    let count_width = width(items.iter().map(|o| o.anchors.to_string().len()));
+    items
+        .iter()
+        .map(|o| {
+            format!(
+                "{:<id_width$}  {:>count_width$}  {}\n",
+                o.item.id.as_str(),
+                o.anchors,
+                title_and_owners(&o.item)
+            )
+        })
+        .collect()
+}
+
+/// ```text
+/// bill-2m9q  d5d8341  PDF invoices
+/// ```
+pub fn ls_done(items: &[ClosedItem], as_json: bool) -> String {
+    if as_json {
+        return to_line(json!({
+            "schema": SCHEMA,
+            "items": items.iter().map(|c| {
+                let mut value = item_json(&c.item, "done");
+                value["commit"] = json!(c.hash);
+                value
+            }).collect::<Vec<_>>(),
+        }));
+    }
+    let id_width = width(items.iter().map(|c| c.item.id.as_str().len()));
+    let hash_width = width(items.iter().map(|c| c.hash.chars().count()));
+    items
+        .iter()
+        .map(|c| {
+            format!(
+                "{:<id_width$}  {:<hash_width$}  {}\n",
+                c.item.id.as_str(),
+                c.hash,
+                title_and_owners(&c.item)
+            )
+        })
+        .collect()
+}
+
+/// ```text
+/// auth-7f3k open  Passkey login  @nil
+///   Store WebAuthn credentials per user, fall back to password.
+/// anchors 2
+///   src/auth/webauthn.ts:42  TODO validate challenge before saving
+///   src/db/schema.sql:120    TODO credentials table
+/// commits 1
+///   a1b2c3d add credentials model
+/// ```
+pub fn show(report: &Report, as_json: bool) -> String {
+    if as_json {
+        return show_json(report);
+    }
+    let mut out = String::new();
+    let _ = write!(out, "{} {}", report.id, report.status.as_str());
+    if let Some(item) = &report.item {
+        let _ = writeln!(out, "  {}", title_and_owners(item));
+        if let Some(description) = &item.description {
+            let _ = writeln!(out, "  {description}");
+        }
+    } else {
+        out.push('\n');
+    }
+    let _ = writeln!(out, "anchors {}", report.anchors.len());
+    out.push_str(&anchor_lines(&report.anchors));
+    let _ = writeln!(out, "commits {}", report.commits.len());
+    for commit in &report.commits {
+        let _ = writeln!(out, "  {} {}", commit.hash, commit.subject);
+    }
+    out
+}
+
+fn show_json(report: &Report) -> String {
+    let item = report.item.as_ref();
+    to_line(json!({
+        "schema": SCHEMA,
+        "id": report.id.as_str(),
+        "status": report.status.as_str(),
+        "title": item.map(|i| i.title.as_str()),
+        "owners": item.map_or(&[][..], |i| &i.owners[..]),
+        "description": item.and_then(|i| i.description.as_deref()),
+        "anchors": report.anchors.iter().map(|a| json!({
+            "path": a.path,
+            "line": a.line,
+            "column": a.column,
+            "kind": a.kind,
+            "text": a.text,
+        })).collect::<Vec<_>>(),
+        "commits": report.commits.iter().map(|c| json!({
+            "hash": c.hash,
+            "subject": c.subject,
+        })).collect::<Vec<_>>(),
+    }))
+}
+
+pub fn done(item: &Item, as_json: bool) -> String {
+    if as_json {
+        return to_line(json!({ "schema": SCHEMA, "id": item.id.as_str(), "status": "done" }));
+    }
+    format!("{} done\n", item.id)
+}
+
+/// The refusal `tonka done` prints to stderr.
+pub fn anchors_left(id: &Id, anchors: &[Anchor]) -> String {
+    let noun = if anchors.len() == 1 {
+        "anchor"
+    } else {
+        "anchors"
+    };
+    format!(
+        "tonka: {id} still has {} {noun}, remove them first\n{}",
+        anchors.len(),
+        anchor_lines(anchors)
+    )
+}
+
+pub fn hook_installed(installed: &Installed, root: &Path, as_json: bool) -> String {
+    let (action, path) = match installed {
+        Installed::Created(path) => ("created", path),
+        Installed::Updated(path) => ("updated", path),
+    };
+    let path = path.strip_prefix(root).unwrap_or(path);
+    let path = path.to_string_lossy().replace('\\', "/");
+    if as_json {
+        return to_line(json!({ "schema": SCHEMA, "action": action, "path": path }));
+    }
+    format!("{action} {path}\n")
+}
+
+/// One `file:line:col: message` per problem, which editors and CI pick up.
+/// Problems in commit messages print as `hash: message`.
+pub fn lint_text(problems: &[Problem]) -> String {
+    problems
+        .iter()
+        .map(|p| {
+            if p.line == 0 {
+                format!("{}: {}\n", p.path, p.message)
+            } else {
+                format!("{}:{}:{}: {}\n", p.path, p.line, p.column, p.message)
+            }
+        })
+        .collect()
+}
+
+/// GitHub Actions workflow commands, one annotation per problem.
+pub fn lint_github(problems: &[Problem]) -> String {
+    problems
+        .iter()
+        .map(|p| {
+            let title = escape_property(&format!("tonka {}", p.rule));
+            if p.line == 0 {
+                let message = escape_data(&format!("commit {}: {}", p.path, p.message));
+                format!("::error title={title}::{message}\n")
+            } else {
+                format!(
+                    "::error file={},line={},col={},title={title}::{}\n",
+                    escape_property(&p.path),
+                    p.line,
+                    p.column,
+                    escape_data(&p.message)
+                )
+            }
+        })
+        .collect()
+}
+
+pub fn lint_json(problems: &[Problem]) -> String {
+    to_line(json!({
+        "schema": SCHEMA,
+        "problems": problems.iter().map(|p| {
+            let position = |n: u64| if n == 0 { Value::Null } else { json!(n) };
+            json!({
+                "path": p.path,
+                "line": position(p.line),
+                "column": position(p.column),
+                "rule": p.rule,
+                "message": p.message,
+            })
+        }).collect::<Vec<_>>(),
+    }))
+}
+
+fn item_json(item: &Item, status: &str) -> Value {
+    json!({
+        "id": item.id.as_str(),
+        "status": status,
+        "title": item.title,
+        "owners": item.owners,
+        "description": item.description,
+    })
+}
+
+fn title_and_owners(item: &Item) -> String {
+    if item.owners.is_empty() {
+        item.title.clone()
+    } else {
+        format!("{}  {}", item.title, item.owners_display())
+    }
+}
+
+/// `  path:line  TODO text` lines, with locations padded to one width.
+fn anchor_lines(anchors: &[Anchor]) -> String {
+    let locations: Vec<String> = anchors
+        .iter()
+        .map(|a| format!("{}:{}", a.path, a.line))
+        .collect();
+    let width = width(locations.iter().map(|l| l.chars().count()));
+    let mut out = String::new();
+    for (location, anchor) in locations.iter().zip(anchors) {
+        let label = if anchor.text.is_empty() {
+            anchor.kind.clone()
+        } else {
+            format!("{} {}", anchor.kind, anchor.text)
+        };
+        let _ = writeln!(out, "  {location:<width$}  {label}");
+    }
+    out
+}
+
+fn width(lengths: impl Iterator<Item = usize>) -> usize {
+    lengths.max().unwrap_or(0)
+}
+
+/// Escaping for the message part of a GitHub workflow command.
+fn escape_data(s: &str) -> String {
+    s.replace('%', "%25")
+        .replace('\r', "%0D")
+        .replace('\n', "%0A")
+}
+
+/// Escaping for property values (`file=`, `title=`) of a workflow command.
+fn escape_property(s: &str) -> String {
+    escape_data(s).replace(':', "%3A").replace(',', "%2C")
+}
+
+/// Compact JSON on one line, so agents pay as few tokens as possible.
+fn to_line(value: Value) -> String {
+    format!("{value}\n")
+}

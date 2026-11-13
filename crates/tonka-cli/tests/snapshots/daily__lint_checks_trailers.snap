@@ -1,0 +1,6 @@
+---
+source: crates/tonka-cli/tests/daily.rs
+expression: run.stdout
+---
+2b2885d: Work: trailer "see the ticket" is not an item id
+a862d1a: Work: trailer points to auth-7f3x, which was never an item

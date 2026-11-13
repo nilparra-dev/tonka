@@ -1,0 +1,7 @@
+---
+source: crates/tonka-cli/tests/daily.rs
+expression: run.stderr
+---
+tonka: auth-7f3k still has 2 anchors, remove them first
+  src/auth/webauthn.ts:1  TODO validate challenge
+  src/auth/webauthn.ts:2  FIXME store counter

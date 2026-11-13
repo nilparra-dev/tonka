@@ -1,0 +1,19 @@
+[workspace]
+resolver = "3"
+members = ["crates/tonka-core", "crates/tonka-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+
+[workspace.dependencies]
+tonka-core = { path = "crates/tonka-core" }
+clap = { version = "4", features = ["derive"] }
+grep-regex = "0.1"
+grep-searcher = "0.1"
+ignore = "0.4"
+insta = "1"
+regex = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
+tempfile = "3"

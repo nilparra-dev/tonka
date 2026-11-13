@@ -1,0 +1,13 @@
+---
+source: crates/tonka-cli/tests/cli.rs
+expression: run.stdout
+---
+auth-7f3k open  Passkey login  @nil
+  Store WebAuthn credentials per user, fall back to password.
+anchors 3
+  src/auth/routes.ts:1    TODO /passkeys/register endpoint
+  src/auth/webauthn.ts:2  TODO validate challenge before saving
+  src/db/schema.sql:2     TODO credentials table
+commits 2
+  db0b800 webauthn route skeleton
+  b07f0b8 add credentials model

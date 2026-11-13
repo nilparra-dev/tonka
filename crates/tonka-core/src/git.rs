@@ -1,0 +1,371 @@
+//! Everything that touches git goes through the `Git` trait, so tests can use
+//! a fake and the shell implementation can be swapped for `gix` later.
+//!
+//! Outside a repository, or in one without commits, the read methods return
+//! empty results instead of errors, so `tonka` keeps working on plain folders.
+
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use crate::{Error, Result};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Commit {
+    /// Abbreviated hash, as git prints it.
+    pub hash: String,
+    pub subject: String,
+    /// Values of every `Work:` trailer, in order.
+    pub work: Vec<String>,
+}
+
+/// One commit's change to a file: the lines it removed and added.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FileChange {
+    pub hash: String,
+    pub subject: String,
+    pub removed: Vec<String>,
+    pub added: Vec<String>,
+}
+
+pub trait Git {
+    /// The top of the working tree, or `None` outside a repository.
+    fn toplevel(&self) -> Result<Option<PathBuf>>;
+
+    /// Commits newest first. `range` is a revision range such as
+    /// `abc123..HEAD`, `None` means everything reachable from `HEAD`.
+    /// `max_count = None` reads all of them.
+    fn log(&self, range: Option<&str>, max_count: Option<usize>) -> Result<Vec<Commit>>;
+
+    /// Every commit reachable from `HEAD` that changed `path`, newest first,
+    /// with the lines it removed and added. `path` is relative to the
+    /// directory git runs in.
+    fn file_history(&self, path: &str, max_count: Option<usize>) -> Result<Vec<FileChange>>;
+
+    /// The content of `path` at `rev`, or `None` if it doesn't exist there.
+    fn show_file(&self, rev: &str, path: &str) -> Result<Option<String>>;
+
+    /// The short name of the checked-out branch, `None` when detached.
+    fn current_branch(&self) -> Result<Option<String>>;
+
+    /// True if `rev` names a commit.
+    fn rev_exists(&self, rev: &str) -> Result<bool>;
+
+    /// The branch `origin/HEAD` points to, such as `origin/main`.
+    fn origin_head(&self) -> Result<Option<String>>;
+
+    /// The merge base of `HEAD` and `rev`.
+    fn merge_base(&self, rev: &str) -> Result<Option<String>>;
+
+    /// A unified diff with no context lines between `rev` and the working
+    /// tree, limited to the directory git runs in, with paths relative to it.
+    fn diff_from(&self, rev: &str) -> Result<String>;
+
+    /// Untracked files that are not ignored, relative to the directory git
+    /// runs in, with `/` separators.
+    fn untracked_files(&self) -> Result<Vec<String>>;
+
+    /// Where git keeps `name` inside `.git`, honouring `core.hooksPath` for
+    /// hooks. `name` is something like `hooks/commit-msg`.
+    fn git_path(&self, name: &str) -> Result<Option<PathBuf>>;
+
+    /// A config value, `None` if unset.
+    fn config(&self, key: &str) -> Result<Option<String>>;
+
+    /// Adds `trailer` (`Key: value`) to the commit message in `file` unless
+    /// the same trailer is already there.
+    fn add_trailer(&self, file: &Path, trailer: &str) -> Result<()>;
+}
+
+/// Runs the `git` binary. A missing binary counts as "no repository".
+#[derive(Clone, Debug)]
+pub struct ShellGit {
+    dir: PathBuf,
+}
+
+/// Options that make git's output the same whatever the user's config says.
+const STABLE: &[&str] = &[
+    "-c",
+    "core.quotepath=off",
+    "-c",
+    "log.showSignature=false",
+    "-c",
+    "color.ui=false",
+];
+
+impl ShellGit {
+    pub fn new(dir: impl Into<PathBuf>) -> ShellGit {
+        ShellGit { dir: dir.into() }
+    }
+
+    /// Runs git and returns its output, or `None` if git is not installed.
+    fn run(&self, args: &[&str]) -> Result<Option<Output>> {
+        match Command::new("git")
+            .args(STABLE)
+            .args(args)
+            .current_dir(&self.dir)
+            .output()
+        {
+            Ok(output) => Ok(Some(output)),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(err) => Err(Error::Git(format!("could not run git: {err}"))),
+        }
+    }
+
+    /// Stdout on success, `None` on failure or if git is not installed.
+    fn stdout_if_ok(&self, args: &[&str]) -> Result<Option<String>> {
+        Ok(self
+            .run(args)?
+            .filter(|output| output.status.success())
+            .map(|output| String::from_utf8_lossy(&output.stdout).into_owned()))
+    }
+
+    /// Stdout on success, empty if git is not installed, an error otherwise.
+    fn stdout_or_error(&self, args: &[&str]) -> Result<String> {
+        let Some(output) = self.run(args)? else {
+            return Ok(String::new());
+        };
+        if !output.status.success() {
+            return Err(Error::Git(
+                String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+            ));
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+
+    fn has_head(&self) -> Result<bool> {
+        self.rev_exists("HEAD")
+    }
+}
+
+/// Fields are split by 0x1f, records by 0x1e, trailer values by 0x1d.
+const LOG_FORMAT: &str = "--format=%x1e%h%x1f%s%x1f%(trailers:key=Work,valueonly,separator=%x1d)";
+
+impl Git for ShellGit {
+    fn toplevel(&self) -> Result<Option<PathBuf>> {
+        Ok(self
+            .stdout_if_ok(&["rev-parse", "--show-toplevel"])?
+            .map(|out| PathBuf::from(out.trim_end())))
+    }
+
+    fn log(&self, range: Option<&str>, max_count: Option<usize>) -> Result<Vec<Commit>> {
+        if !self.has_head()? {
+            return Ok(Vec::new());
+        }
+        let max = max_count.map(|n| format!("--max-count={n}"));
+        let mut args = vec!["log", LOG_FORMAT];
+        args.extend(max.as_deref());
+        args.push(range.unwrap_or("HEAD"));
+        args.push("--");
+        Ok(parse_log(&self.stdout_or_error(&args)?))
+    }
+
+    fn file_history(&self, path: &str, max_count: Option<usize>) -> Result<Vec<FileChange>> {
+        if !self.has_head()? {
+            return Ok(Vec::new());
+        }
+        let max = max_count.map(|n| format!("--max-count={n}"));
+        let mut args = vec![
+            "log",
+            "--format=%x1e%h%x1f%s",
+            "--patch",
+            "--unified=0",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-renames",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+        ];
+        args.extend(max.as_deref());
+        args.extend(["HEAD", "--", path]);
+        Ok(parse_file_history(&self.stdout_or_error(&args)?))
+    }
+
+    fn show_file(&self, rev: &str, path: &str) -> Result<Option<String>> {
+        if !self.has_head()? {
+            return Ok(None);
+        }
+        self.stdout_if_ok(&["show", &format!("{rev}:./{path}")])
+    }
+
+    fn current_branch(&self) -> Result<Option<String>> {
+        Ok(self
+            .stdout_if_ok(&["symbolic-ref", "--quiet", "--short", "HEAD"])?
+            .map(|out| out.trim().to_owned())
+            .filter(|branch| !branch.is_empty()))
+    }
+
+    fn rev_exists(&self, rev: &str) -> Result<bool> {
+        let spec = format!("{rev}^{{commit}}");
+        Ok(self
+            .stdout_if_ok(&["rev-parse", "--verify", "--quiet", &spec])?
+            .is_some())
+    }
+
+    fn origin_head(&self) -> Result<Option<String>> {
+        Ok(self
+            .stdout_if_ok(&["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"])?
+            .and_then(|out| out.trim().strip_prefix("refs/remotes/").map(str::to_owned)))
+    }
+
+    fn merge_base(&self, rev: &str) -> Result<Option<String>> {
+        Ok(self
+            .stdout_if_ok(&["merge-base", "HEAD", rev])?
+            .map(|out| out.trim().to_owned())
+            .filter(|hash| !hash.is_empty()))
+    }
+
+    fn diff_from(&self, rev: &str) -> Result<String> {
+        self.stdout_or_error(&[
+            "diff",
+            "--unified=0",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-renames",
+            "--relative",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            rev,
+            "--",
+        ])
+    }
+
+    fn untracked_files(&self) -> Result<Vec<String>> {
+        let out = self.stdout_or_error(&["ls-files", "--others", "--exclude-standard", "-z"])?;
+        Ok(out
+            .split('\0')
+            .filter(|path| !path.is_empty())
+            .map(str::to_owned)
+            .collect())
+    }
+
+    fn git_path(&self, name: &str) -> Result<Option<PathBuf>> {
+        Ok(self
+            .stdout_if_ok(&["rev-parse", "--git-path", name])?
+            .map(|out| self.dir.join(out.trim_end())))
+    }
+
+    fn config(&self, key: &str) -> Result<Option<String>> {
+        Ok(self
+            .stdout_if_ok(&["config", "--get", key])?
+            .map(|out| out.trim_end().to_owned()))
+    }
+
+    fn add_trailer(&self, file: &Path, trailer: &str) -> Result<()> {
+        let file = file.to_string_lossy();
+        self.stdout_or_error(&[
+            "interpret-trailers",
+            "--in-place",
+            "--if-exists",
+            "addIfDifferent",
+            "--trailer",
+            trailer,
+            &file,
+        ])
+        .map(drop)
+    }
+}
+
+fn parse_log(out: &str) -> Vec<Commit> {
+    out.split('\x1e')
+        .filter_map(|record| {
+            let mut fields = record.trim_end_matches(['\n', '\r']).split('\x1f');
+            let hash = fields.next()?.trim();
+            if hash.is_empty() {
+                return None;
+            }
+            let subject = fields.next().unwrap_or("").to_owned();
+            let work = fields
+                .next()
+                .unwrap_or("")
+                .split('\x1d')
+                .map(str::trim)
+                .filter(|w| !w.is_empty())
+                .map(str::to_owned)
+                .collect();
+            Some(Commit {
+                hash: hash.to_owned(),
+                subject,
+                work,
+            })
+        })
+        .collect()
+}
+
+fn parse_file_history(out: &str) -> Vec<FileChange> {
+    out.split('\x1e')
+        .filter_map(|record| {
+            let (header, diff) = record.split_once('\n').unwrap_or((record, ""));
+            let (hash, subject) = header.split_once('\x1f')?;
+            let mut change = FileChange {
+                hash: hash.trim().to_owned(),
+                subject: subject.to_owned(),
+                ..FileChange::default()
+            };
+            for line in diff.lines() {
+                let line = line.strip_suffix('\r').unwrap_or(line);
+                if line.starts_with("---") || line.starts_with("+++") {
+                    continue;
+                }
+                if let Some(text) = line.strip_prefix('-') {
+                    change.removed.push(text.to_owned());
+                } else if let Some(text) = line.strip_prefix('+') {
+                    change.added.push(text.to_owned());
+                }
+            }
+            Some(change)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_log_records() {
+        let out =
+            "\x1ea1b2c3d\x1fadd model\x1fauth-7f3k\x1dbill-2m9q\n\x1e9f8e7d6\x1fskeleton\x1f\n";
+        assert_eq!(
+            parse_log(out),
+            [
+                Commit {
+                    hash: "a1b2c3d".into(),
+                    subject: "add model".into(),
+                    work: vec!["auth-7f3k".into(), "bill-2m9q".into()],
+                },
+                Commit {
+                    hash: "9f8e7d6".into(),
+                    subject: "skeleton".into(),
+                    work: vec![],
+                },
+            ]
+        );
+        assert!(parse_log("").is_empty());
+    }
+
+    #[test]
+    fn parses_file_history() {
+        let out = "\x1eb2\x1fclose bill\n\ndiff --git a/TONKA b/TONKA\nindex 1..2 100644\n\
+                   --- a/TONKA\n+++ b/TONKA\n@@ -3 +2,0 @@\n-bill-2m9q  PDF invoices\r\n\
+                   \x1ea1\x1fadd\n\ndiff --git a/TONKA b/TONKA\nnew file mode 100644\n\
+                   --- /dev/null\n+++ b/TONKA\n@@ -0,0 +1,2 @@\n+# tonka 1\n+bill-2m9q  PDF invoices\n";
+        assert_eq!(
+            parse_file_history(out),
+            [
+                FileChange {
+                    hash: "b2".into(),
+                    subject: "close bill".into(),
+                    removed: vec!["bill-2m9q  PDF invoices".into()],
+                    added: vec![],
+                },
+                FileChange {
+                    hash: "a1".into(),
+                    subject: "add".into(),
+                    removed: vec![],
+                    added: vec!["# tonka 1".into(), "bill-2m9q  PDF invoices".into()],
+                },
+            ]
+        );
+    }
+}

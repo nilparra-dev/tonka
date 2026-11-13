@@ -1,0 +1,7 @@
+---
+source: crates/tonka-cli/tests/daily.rs
+expression: run.stdout
+---
+src/old.ts:2:4: anchor new-1234 points to no open item in TONKA
+src/untracked.ts:1:4: anchor new-9999 points to no open item in TONKA
+be2815f: Work: trailer points to new-5678, which was never an item

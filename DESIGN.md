@@ -266,6 +266,7 @@ The `Git` trait is implemented by shelling out to `git` at first. Tests use a fa
 - Item file tests: one line per file, BOM, CRLF, empty files and two-line files.
 - Merge tests with real git in a temp directory: two branches add different items, close adjacent items, add next to a closed item, edit the same item and close it. Different items must merge cleanly; the same item must conflict.
 - `why` tests with real git: a normal commit, a renamed file, a squash merge and a commit without a trailer.
+- Workspace tests: discovery stays inside the git root, two `tonka new` runs in one worktree do not lose an item, and item files are readable.
 - `lint --changed` tests: a changed line, an untracked file, a deleted item file that orphans an anchor, and a scan warning.
 - Scanner tests over a fixture tree with CRLF files, non-UTF-8 files, UTF-16, ignored paths, binary files and the `TONKA/` directory.
 - The performance benchmark above, run in CI on Ubuntu.

@@ -137,8 +137,12 @@ impl ChangedLines {
     }
 }
 
-/// The `b/` path from a `diff --git a/... b/...` line.
+/// The `b/` path from a `diff --git a/... b/...` line. Splitting from the
+/// right keeps paths with spaces working.
 fn diff_git_path(rest: &str) -> Option<String> {
+    if let Some((_, path)) = rest.rsplit_once(" b/") {
+        return Some(path.trim_matches('"').to_owned());
+    }
     let path = rest.split_whitespace().nth(1)?;
     Some(
         path.strip_prefix("b/")
@@ -207,5 +211,15 @@ diff --git a/TONKA b/TONKA
         assert!(changed.is_removed("old.ts"));
         assert!(!changed.touches("other.ts"));
         assert_eq!(changed.paths(), ["TONKA", "new.ts", "src/a.ts"]);
+    }
+
+    #[test]
+    fn records_deleted_paths_with_spaces() {
+        let diff = "diff --git a/docs/old plan.md b/docs/old plan.md\n\
+                    deleted file mode 100644\n\
+                    --- a/docs/old plan.md\n\
+                    +++ /dev/null\n";
+        let changed = ChangedLines::from_diff(diff, []);
+        assert!(changed.is_removed("docs/old plan.md"));
     }
 }

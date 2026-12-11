@@ -74,6 +74,36 @@ The `commit-msg` hook adds the trailer from a branch named `<id>-topic`:
 $ tonka hook install
 ```
 
+### Review a branch
+
+`tonka review` answers what a branch adds before you merge it: which items it touches, which anchors appear or disappear, and which commits have no `Work:` link.
+
+```text
+$ tonka review --base main
+base main  merge-base 4aa6172
+commits 3  items 2  anchors +1 -2  unlinked 1
+
+auth-7f3k  open  Passkey login
+  item edited
+  anchors +1 -1
+    + src/auth.ts:3  TODO validate challenge
+    - src/auth.ts:2  TODO old challenge
+  commits 1
+    d9a0b6c feat(auth): validate challenge
+
+bill-2m9q  done  PDF invoices
+  item removed
+  anchors +0 -1
+    - src/pdf.ts:2  TODO render totals
+  commits 1
+    3f1f629 feat(bill): render totals
+
+unlinked commits
+  dbcf220 refactor scanner
+```
+
+`--base` takes any branch or commit and defaults to the default branch, resolved the same way as `tonka lint --changed`. The command is read-only and exits 0 even when it finds something; `tonka lint --changed` is the pass/fail check.
+
 ### Squash merges
 
 If you open and close an item on the same branch, a squash drops both changes to `TONKA/<id>`. Before merging, run this on the feature branch after committing the closure:
@@ -133,7 +163,7 @@ Use `fetch-depth: 0` with `actions/checkout` in CI. In a shallow clone, a missin
 
 ## Status
 
-Early, and used on its own repository. `tonka why`, `tonka init` and the agent skill are in place. `tonka adopt`, release binaries and package managers are next. See [DESIGN.md](DESIGN.md) and [docs/adr](docs/adr/).
+Early, and used on its own repository. `tonka why`, `tonka review`, `tonka init` and the agent skill are in place. `tonka adopt`, release binaries and package managers are next. See [DESIGN.md](DESIGN.md) and [docs/adr](docs/adr/).
 
 ## License
 

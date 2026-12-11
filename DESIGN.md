@@ -2,7 +2,7 @@
 
 This document describes `tonka`, a small tool for tracking work in any codebase, from a personal project to a large monorepo. People and coding agents use it the same way.
 
-Status: implemented through roadmap step 2, plus `tonka why`, `tonka init` and the agent skill. `adopt` and distribution are next. Decisions that are hard to reverse are recorded in [docs/adr/](docs/adr/).
+Status: implemented through roadmap step 2, plus `tonka why`, `tonka review`, `tonka init` and the agent skill. `adopt` and distribution are next. Decisions that are hard to reverse are recorded in [docs/adr/](docs/adr/).
 
 ## Goals
 
@@ -206,6 +206,7 @@ See [ADR-0003](docs/adr/0003-id-format.md).
 | `tonka ls [--area A] [--done] [--limit N]` | Lists open items with their anchor count. `--done` lists closed ones from git history |
 | `tonka show <id> [--limit N]` | Description, anchors and commits for one item. `--trailers` exports a committed closure for a squash |
 | `tonka why <file:line> [--explain]` | Lists the items linked to the commit. `--explain` also checks the line for anchors and labels each source |
+| `tonka review [--base REF]` | Work the branch adds against its base: items, anchors, linked commits and unlinked commits. Read-only |
 | `tonka adopt [path] [--write]` | Gives IDs to plain TODOs. Dry run unless `--write` is passed. Planned |
 | `tonka done <id> [--discard]` | Deletes the item's file. `--discard` allows loss of uncommitted item text. Anchors still block closure |
 | `tonka lint [--changed] [--format github]` | Checks anchors, item files and trailers. For CI and pre-commit |
@@ -321,7 +322,7 @@ Before any LSP, document the regex for TODO Tree and similar extensions so ancho
 
 1. **Walking skeleton.** Done. Items directory with a version header, anchor scanner, `new`, `show` and `lint`, running in the CI of the `tonka` repo.
 2. **Daily use.** Done. `ls`, `done`, trailers in `show`, `hook install`, `help agents`, `lint --changed` and `--format github`.
-3. **Adoption.** In progress. `why`, one file per item, `init`, the `AGENTS.md` snippet and the agent skill are done. Still to do: `adopt`, a pre-commit hook and a CI example, release binaries and package managers.
+3. **Adoption.** In progress. `why`, `review`, one file per item, `init`, the `AGENTS.md` snippet and the agent skill are done. Still to do: `adopt`, a pre-commit hook and a CI example, release binaries and package managers.
 4. **Only if people ask.** A thin MCP wrapper, an LSP, sync with GitHub Issues, a scan cache.
 
 ## Open questions

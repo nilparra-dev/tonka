@@ -29,7 +29,9 @@ pub fn resolve_base(git: &dyn Git, base: Option<&str>) -> Result<String> {
         }
     }
     if git.toplevel()?.is_none() {
-        return Err(Error::invalid("--changed needs a git repository"));
+        return Err(Error::invalid(
+            "comparing with a base needs a git repository",
+        ));
     }
     Err(Error::invalid(
         "cannot find the default branch, pass --base <ref>",
@@ -40,12 +42,22 @@ pub fn resolve_base(git: &dyn Git, base: Option<&str>) -> Result<String> {
 /// working tree, plus untracked files. Also returns the merge base, so the
 /// caller can check the commits after it.
 pub fn changed_since(git: &dyn Git, base: &str) -> Result<(String, ChangedLines)> {
+    let (merge_base, _, changed) = changed_since_with_diff(git, base)?;
+    Ok((merge_base, changed))
+}
+
+/// Like `changed_since`, but also returns the diff those lines came from.
+/// `review` reads the removed lines to find the anchors the branch deleted.
+pub fn changed_since_with_diff(
+    git: &dyn Git,
+    base: &str,
+) -> Result<(String, String, ChangedLines)> {
     let merge_base = git
         .merge_base(base)?
         .ok_or_else(|| Error::invalid(format!("HEAD and {base} have no common ancestor")))?;
     let diff = git.diff_from(&merge_base)?;
     let changed = ChangedLines::from_diff(&diff, git.untracked_files()?);
-    Ok((merge_base, changed))
+    Ok((merge_base, diff, changed))
 }
 
 /// The item IDs that were open before the change: the ones open now plus the
@@ -72,6 +84,85 @@ pub fn open_ids_with_removed(current: &HashSet<Id>, changed: &ChangedLines) -> H
 fn item_id_from_path(path: &str) -> Option<Id> {
     let (dir, file) = path.split_once('/')?;
     (dir == FILE_NAME).then(|| Id::parse(file)).flatten()
+}
+
+/// A line the diff removed, with its position in the version at the base.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemovedLine {
+    /// Path relative to the git root, as the diff's old side names it.
+    pub path: String,
+    /// 1-based line number in the old version of the file.
+    pub line: u64,
+    /// The line's content, without the leading `-`.
+    pub text: String,
+}
+
+/// The lines a zero-context unified diff removed, in diff order. The old line
+/// number starts at each `@@ -start[,count]` and only removed and context
+/// lines advance it. A line inside a hunk that starts with `---` is removed
+/// content, not a `--- a/...` file header.
+pub fn removed_lines(diff: &str) -> Vec<RemovedLine> {
+    let mut removed = Vec::new();
+    let mut path: Option<String> = None;
+    let mut line = 0;
+    let mut in_hunk = false;
+    for raw in diff.lines() {
+        let raw = raw.strip_suffix('\r').unwrap_or(raw);
+        if raw.starts_with("diff --git ") {
+            path = None;
+            in_hunk = false;
+        } else if let Some(rest) = raw.strip_prefix("@@ -")
+            && let Some(start) = old_hunk_start(rest)
+        {
+            // A hunk header always starts a line, even right after another
+            // hunk. Content lines carry a ` `, `+` or `-` prefix first.
+            line = start;
+            in_hunk = true;
+        } else if in_hunk {
+            if raw.starts_with('\\') {
+                // `\ No newline at end of file` describes the previous line.
+                continue;
+            }
+            if let Some(text) = raw.strip_prefix('-') {
+                if let Some(path) = &path {
+                    removed.push(RemovedLine {
+                        path: path.clone(),
+                        line,
+                        text: text.to_owned(),
+                    });
+                }
+                line += 1;
+            } else if !raw.starts_with('+') {
+                // A context line advances both sides. Git writes it with a
+                // leading space; an empty line is content too.
+                line += 1;
+            }
+        } else if let Some(header) = raw.strip_prefix("--- ") {
+            path = old_diff_path(header);
+        }
+    }
+    removed
+}
+
+/// The `a/` path from a `--- a/...` line, or `None` for `/dev/null`.
+fn old_diff_path(header: &str) -> Option<String> {
+    // Git ends the line with a tab when the path has spaces.
+    let path = header.trim_end_matches('\t');
+    if path == "/dev/null" {
+        return None;
+    }
+    let path = path.trim_matches('"');
+    Some(path.strip_prefix("a/").unwrap_or(path).to_owned())
+}
+
+/// The old start line of a hunk header such as `@@ -3,2 +4,5 @@`.
+fn old_hunk_start(rest: &str) -> Option<u64> {
+    rest.split_whitespace()
+        .next()?
+        .split(',')
+        .next()?
+        .parse()
+        .ok()
 }
 
 /// Changed lines per file, from a zero-context unified diff plus the list of
@@ -200,6 +291,43 @@ impl ChangedLines {
             .into_iter()
             .collect()
     }
+
+    /// Top-level `TONKA/<id>` files added since the base, sorted by path.
+    /// Untracked item files count as added.
+    pub fn added_item_paths(&self) -> Vec<&str> {
+        item_paths(&self.added_files)
+    }
+
+    /// Top-level `TONKA/<id>` files deleted since the base, sorted by path.
+    pub fn removed_item_paths(&self) -> Vec<&str> {
+        item_paths(&self.removed_files)
+    }
+
+    /// Top-level `TONKA/<id>` files whose content changed and that were
+    /// neither added nor removed, sorted by path.
+    pub fn edited_item_paths(&self) -> Vec<&str> {
+        let mut paths: Vec<&str> = self
+            .whole_files
+            .iter()
+            .map(String::as_str)
+            .filter(|path| !self.added_files.contains(*path))
+            .filter(|path| !self.removed_files.contains(*path))
+            .filter(|path| item_id_from_path(path).is_some())
+            .collect();
+        paths.sort_unstable();
+        paths
+    }
+}
+
+/// The top-level item paths in `paths`, sorted.
+fn item_paths(paths: &HashSet<String>) -> Vec<&str> {
+    let mut paths: Vec<&str> = paths
+        .iter()
+        .map(String::as_str)
+        .filter(|path| item_id_from_path(path).is_some())
+        .collect();
+    paths.sort_unstable();
+    paths
 }
 
 /// The workspace reports a subdirectory as a single invalid entry at its

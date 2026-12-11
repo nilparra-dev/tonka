@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 
 use grep_regex::RegexMatcher;
 use grep_searcher::{BinaryDetection, Searcher, SearcherBuilder, Sink, SinkMatch};
@@ -24,6 +24,10 @@ const LOOKALIKE_PATTERN: &str = r"\b(TODO|FIXME|HACK)\(([a-z][a-z0-9]*-[0-9A-Za-
 
 /// Comment closers stripped from the end of an anchor's text.
 const COMMENT_CLOSERS: &[&str] = &["*/", "-->"];
+
+/// The lookalike pattern compiled once, for single-line scans.
+static LOOKALIKE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(LOOKALIKE_PATTERN).expect("the anchor pattern is valid"));
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Anchor {
@@ -137,7 +141,7 @@ where
             entry.file_name() != ".git" && entry.file_name() != FILE_NAME && filter(entry)
         });
     let matcher = RegexMatcher::new(LOOKALIKE_PATTERN).expect("the anchor pattern is valid");
-    let regex = Regex::new(LOOKALIKE_PATTERN).expect("the anchor pattern is valid");
+    let regex = &*LOOKALIKE;
     let anchors = Mutex::new(Vec::new());
     let malformed = Mutex::new(Vec::new());
     let warnings = Mutex::new(Vec::new());
@@ -213,44 +217,10 @@ impl Sink for Collector<'_> {
     type Error = io::Error;
 
     fn matched(&mut self, _: &Searcher, line: &SinkMatch<'_>) -> Result<bool, io::Error> {
-        let bytes = line.bytes();
         let line_number = line.line_number().unwrap_or(0);
-        let matches: Vec<_> = self.regex.captures_iter(bytes).collect();
-        for (i, caps) in matches.iter().enumerate() {
-            let whole = caps.get(0).expect("group 0 always exists");
-            let column = String::from_utf8_lossy(&bytes[..whole.start()])
-                .chars()
-                .count() as u64
-                + 1;
-            // The text runs until the next anchor on the same line, if any.
-            let text_end = matches
-                .get(i + 1)
-                .and_then(|next| next.get(0))
-                .map_or(bytes.len(), |next| next.start());
-            // Both groups only match ASCII, so they are valid UTF-8.
-            let kind = String::from_utf8_lossy(&caps[1]).into_owned();
-            let raw_id = String::from_utf8_lossy(&caps[2]);
-            let text = anchor_text(&bytes[whole.end()..text_end]);
-            match Id::parse(&raw_id) {
-                Some(id) => self.found.push(Anchor {
-                    path: self.path.to_owned(),
-                    line: line_number,
-                    column,
-                    kind,
-                    id,
-                    text,
-                }),
-                None if typo_position(&raw_id).is_some() => self.malformed.push(MalformedAnchor {
-                    path: self.path.to_owned(),
-                    line: line_number,
-                    column,
-                    kind,
-                    id: raw_id.into_owned(),
-                    text,
-                }),
-                None => {}
-            }
-        }
+        let (anchors, malformed) = line_anchors(self.path, line_number, line.bytes(), self.regex);
+        self.found.extend(anchors);
+        self.malformed.extend(malformed);
         Ok(true)
     }
 
@@ -258,6 +228,61 @@ impl Sink for Collector<'_> {
         self.binary = true;
         Ok(false)
     }
+}
+
+/// The valid anchors and the malformed anchors on one line. The walker and
+/// `anchors_in_line` share it so columns and text stay identical.
+fn line_anchors(
+    path: &str,
+    line: u64,
+    bytes: &[u8],
+    regex: &Regex,
+) -> (Vec<Anchor>, Vec<MalformedAnchor>) {
+    let matches: Vec<_> = regex.captures_iter(bytes).collect();
+    let mut found = Vec::new();
+    let mut malformed = Vec::new();
+    for (i, caps) in matches.iter().enumerate() {
+        let whole = caps.get(0).expect("group 0 always exists");
+        let column = String::from_utf8_lossy(&bytes[..whole.start()])
+            .chars()
+            .count() as u64
+            + 1;
+        // The text runs until the next anchor on the same line, if any.
+        let text_end = matches
+            .get(i + 1)
+            .and_then(|next| next.get(0))
+            .map_or(bytes.len(), |next| next.start());
+        // Both groups only match ASCII, so they are valid UTF-8.
+        let kind = String::from_utf8_lossy(&caps[1]).into_owned();
+        let raw_id = String::from_utf8_lossy(&caps[2]);
+        let text = anchor_text(&bytes[whole.end()..text_end]);
+        match Id::parse(&raw_id) {
+            Some(id) => found.push(Anchor {
+                path: path.to_owned(),
+                line,
+                column,
+                kind,
+                id,
+                text,
+            }),
+            None if typo_position(&raw_id).is_some() => malformed.push(MalformedAnchor {
+                path: path.to_owned(),
+                line,
+                column,
+                kind,
+                id: raw_id.into_owned(),
+                text,
+            }),
+            None => {}
+        }
+    }
+    (found, malformed)
+}
+
+/// The valid anchors on one line of `path`, with the same columns, kinds and
+/// text `scan` would report. Used by `review` on the lines a diff removed.
+pub fn anchors_in_line(path: &str, line: u64, text: &str) -> Vec<Anchor> {
+    line_anchors(path, line, text.as_bytes(), &LOOKALIKE).0
 }
 
 fn anchor_text(rest: &[u8]) -> String {

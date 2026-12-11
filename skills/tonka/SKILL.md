@@ -1,6 +1,6 @@
 ---
 name: tonka
-description: Workflow for repositories that track work with tonka. Use when a repository has a TONKA/ directory or its AGENTS.md says it uses tonka, and before creating, closing or linking tracked work. Covers TONKA/ item files, TODO(<id>) anchors in code, "Work: <id>" commit trailers, and the tonka new, show, ls, why, done and lint commands.
+description: Workflow for repositories that track work with tonka. Use when a repository has a TONKA/ directory or its AGENTS.md says it uses tonka, and before creating, closing or linking tracked work. Covers TONKA/ item files, TODO(<id>) anchors in code, "Work: <id>" commit trailers, and the tonka new, show, ls, why, review, done and lint commands.
 ---
 
 # tonka
@@ -54,6 +54,7 @@ Don't write a task file, checklist or plan document next to the item. The item f
 - `tonka why <file:line> --explain` distinguishes a direct anchor on that line from the `Work:` trailers on the commit. A trailer alone can refer to another change in the same commit.
 - `tonka ls` lists open items with their anchor count. `tonka ls --area <area>` filters by area, and `tonka ls --done` lists closed items from history.
 - `tonka show <id> --all-history` reads the whole history when the latest commits are not enough.
+- `tonka review` shows what the branch adds against its base: items, added and removed anchors, linked commits and commits with no `Work:` trailer. It is read-only and exits 0 even with findings; use `tonka lint --changed` for pass/fail.
 - Use `--json` for scripts. Check the exit code and read `error.code` and `error.message` on exit 2. A shallow clone can lack the history to verify a trailer.
 
 ## Checks

@@ -1,0 +1,38 @@
+---
+source: crates/tonka-cli/tests/review.rs
+expression: run.stdout
+---
+base main  merge-base e94324a
+commits 6  items 4  anchors +3 -2  unlinked 1
+
+auth-0001  open  Passkey challenge
+  item added
+  commits 1
+    d1c7127 add challenge item
+
+auth-7f3k  open  Passkey sign-in
+  item edited
+  anchors +2 -1
+    + src/auth.ts:2  TODO validate challenge
+    + src/auth.ts:4  TODO verify signature
+    - src/auth.ts:2  TODO old challenge
+  commits 2
+    e6a685d share flow
+    50f6e52 rename passkey item
+
+bill-2m9q  done  PDF invoices
+  item removed
+  anchors +0 -1
+    - src/bill/pdf.ts:1  TODO render totals
+  commits 2
+    e6a685d share flow
+    3600437 close bill
+
+next-0000  unknown
+  anchors +1 -0
+    + src/next.ts:1  TODO wire the queue
+  commits 1
+    c2dee2f queue next steps
+
+unlinked commits
+  01af4f3 refactor scanner

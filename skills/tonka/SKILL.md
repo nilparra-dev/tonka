@@ -1,6 +1,6 @@
 ---
 name: tonka
-description: Workflow for repositories that track work with tonka. Use when a repository has a TONKA/ directory or its AGENTS.md says it uses tonka, and before creating, closing or linking tracked work. Covers TONKA/ item files, TODO(<id>) anchors in code, "Work: <id>" commit trailers, and the tonka new, show, ls, why, review, resume, done and lint commands.
+description: Workflow for repositories that track work with tonka. Use when a repository has a TONKA/ directory or its AGENTS.md says it uses tonka, and before creating, closing or linking tracked work. Covers TONKA/ item files, TODO(<id>) anchors in code, "Work: <id>" commit trailers, and the tonka new, show, ls, why, review, resume, near, done and lint commands.
 ---
 
 # tonka
@@ -52,6 +52,7 @@ Don't write a task file, checklist or plan document next to the item. The item f
 ## Finding context
 
 - Start a session on an item with `tonka resume [id]`: a bounded view of its status, title, description, pending anchors, latest commits and, for a done item, the closing commit. The ID defaults to the current branch item and `--limit N` defaults to 5.
+- `tonka near <path[:line]>` finds the work around a path or line: exact line first, then other anchors in the file, then commits that touched it. An empty result is a valid answer.
 - `tonka why <file:line> --explain` distinguishes a direct anchor on that line from the `Work:` trailers on the commit. A trailer alone can refer to another change in the same commit.
 - `tonka ls` lists open items with their anchor count. `tonka ls --area <area>` filters by area, and `tonka ls --done` lists closed items from history.
 - `tonka show <id> --all-history` reads the whole history when the latest commits are not enough.

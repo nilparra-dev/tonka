@@ -17,6 +17,7 @@ use tonka_core::hook;
 use tonka_core::id::{Id, normalize_area};
 use tonka_core::items::FILE_NAME;
 use tonka_core::list;
+use tonka_core::near;
 use tonka_core::review;
 use tonka_core::show;
 use tonka_core::why;
@@ -110,6 +111,11 @@ enum Command {
         /// Print at most N anchors and N commits. Use zero for counts only.
         #[arg(long, value_name = "N", default_value_t = 5)]
         limit: usize,
+    },
+    /// Find work related to a path or line.
+    Near {
+        /// Path, optionally followed by :line. Spaces are allowed.
+        target: String,
     },
     /// Close an item. Fails while anchors still point to it or its text is
     /// not committed.
@@ -231,6 +237,7 @@ fn run(cli: Cli) -> Result<ExitCode, Error> {
             Some("items closed in older commits may be missing from the review")
         }
         Command::Resume { .. } => Some("older commits and a closed item's history may be missing"),
+        Command::Near { .. } => Some("older commits for this path may be missing"),
         _ => None,
     };
     if let Some(hidden) = hidden
@@ -361,6 +368,12 @@ fn run(cli: Cli) -> Result<ExitCode, Error> {
             .ok_or_else(|| Error::Invalid(format!("no item {id}")))?;
             emit(&output::resume(&report, limit, json));
         }
+        Command::Near { target } => {
+            let (path, line) = parse_near_target(&target, workspace.root())?;
+            let report = near::build(&workspace, &git, &path, line)?;
+            warn(&report.warnings);
+            emit(&output::near(&report, json));
+        }
         Command::Done { id, discard } => {
             let id = parse_id(&id)?;
             let closed = if discard {
@@ -471,6 +484,51 @@ fn help(topic: &[String], json: bool) -> ExitCode {
 
 fn parse_id(text: &str) -> Result<Id, Error> {
     Id::parse(text).ok_or_else(|| Error::Invalid(format!("invalid id {text:?}")))
+}
+
+/// Splits an optional `:line` suffix and normalizes a path inside the repo.
+fn parse_near_target(text: &str, root: &Path) -> Result<(String, Option<u64>), Error> {
+    if text.trim().is_empty() {
+        return Err(Error::Invalid(
+            "expected a path, optionally followed by :line".into(),
+        ));
+    }
+    let (path, line) = match text.rsplit_once(':') {
+        Some((path, suffix))
+            if !path.is_empty()
+                && !suffix.is_empty()
+                && suffix.chars().all(|c| c.is_ascii_digit()) =>
+        {
+            let line: u64 = suffix
+                .parse()
+                .map_err(|_| Error::Invalid(format!("invalid line number {suffix:?}")))?;
+            if line == 0 {
+                return Err(Error::Invalid("line numbers start at 1".into()));
+            }
+            (path, Some(line))
+        }
+        _ => (text, None),
+    };
+    let normalized = path.replace('\\', "/");
+    let normalized = normalized.strip_prefix("./").unwrap_or(&normalized);
+    if normalized.split('/').any(|component| component == "..") {
+        return Err(Error::Invalid("path is outside the repository".into()));
+    }
+    let candidate = Path::new(normalized);
+    let relative = if candidate.is_absolute() {
+        candidate
+            .strip_prefix(root)
+            .map_err(|_| Error::Invalid("path is outside the repository".into()))?
+    } else {
+        candidate
+    };
+    let path = relative.to_string_lossy().replace('\\', "/");
+    if path.is_empty() || path == "." {
+        return Err(Error::Invalid(
+            "expected a path, optionally followed by :line".into(),
+        ));
+    }
+    Ok((path, line))
 }
 
 /// Splits `file:line` and returns a path relative to `root` when possible.

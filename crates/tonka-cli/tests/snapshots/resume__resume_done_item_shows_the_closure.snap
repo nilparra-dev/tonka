@@ -1,0 +1,11 @@
+---
+source: crates/tonka-cli/tests/resume.rs
+expression: run.stdout
+---
+bill-2m9q done  PDF invoices for customers  @ana
+closed by 70e4e4b render totals
+anchors 0
+commits 3
+  70e4e4b render totals
+  a9ef029 rename invoice item
+  656b92d add invoice model

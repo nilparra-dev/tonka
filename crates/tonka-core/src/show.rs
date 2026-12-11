@@ -3,7 +3,7 @@
 
 use crate::Result;
 use crate::git::{Commit, Git};
-use crate::history::ItemsHistory;
+use crate::history::{ClosedItem, ItemsHistory};
 use crate::id::Id;
 use crate::items::{Item, Items};
 use crate::scan::Anchor;
@@ -37,6 +37,8 @@ pub struct Report {
     pub anchors: Vec<Anchor>,
     /// Newest first.
     pub commits: Vec<Commit>,
+    /// The closure that made the item done, when there is one.
+    pub closed: Option<ClosedItem>,
 }
 
 /// Builds the report for `id`, or `None` if nothing anywhere mentions it.
@@ -56,11 +58,11 @@ pub fn build(
         .filter(|c| c.work.iter().any(|w| w == id.as_str()))
         .collect();
 
-    let (status, item) = match items.and_then(|items| items.get(id)) {
-        Some(item) => (Status::Open, Some(item.clone())),
+    let (status, item, closed) = match items.and_then(|items| items.get(id)) {
+        Some(item) => (Status::Open, Some(item.clone()), None),
         None => match ItemsHistory::read_item(git, id)?.closed_item(id) {
-            Some(closed) => (Status::Done, Some(closed.item)),
-            None => (Status::Unknown, None),
+            Some(closed) => (Status::Done, Some(closed.item.clone()), Some(closed)),
+            None => (Status::Unknown, None, None),
         },
     };
 
@@ -73,6 +75,7 @@ pub fn build(
         item,
         anchors,
         commits,
+        closed,
     }))
 }
 
@@ -172,6 +175,7 @@ mod tests {
             .unwrap();
         assert_eq!(report.status, Status::Done);
         assert_eq!(report.item.unwrap().title, "PDF invoices");
+        assert_eq!(report.closed.unwrap().hash, "c1");
     }
 
     #[test]

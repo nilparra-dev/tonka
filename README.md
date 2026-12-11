@@ -104,6 +104,32 @@ unlinked commits
 
 `--base` takes any branch or commit and defaults to the default branch, resolved the same way as `tonka lint --changed`. The command is read-only and exits 0 even when it finds something; `tonka lint --changed` is the pass/fail check.
 
+### Resume an item
+
+`tonka resume` gives the compact context for a new session on one item: status, title, description, pending anchors, the latest commits and, for a done item, the commit that closed it. The output is bounded, so an item with a long history does not fill the session's context.
+
+```text
+$ tonka resume
+auth-7f3k open  Passkey login  @nil
+  Store WebAuthn credentials per user, fall back to password.
+anchors 6
+  src/auth/webauthn.ts:1  TODO validate challenge before saving
+  src/auth/webauthn.ts:3  TODO store counter
+  src/auth/webauthn.ts:5  TODO handle timeout
+  src/auth/webauthn.ts:7  FIXME reject replayed assertion
+  src/auth/webauthn.ts:9  HACK temporary bypass flag
+  ... 1 more
+commits 6
+  08dfc18 handle timeout
+  e915ba8 store counter
+  14dd372 add challenge validation
+  a447b6c webauthn route skeleton
+  e740dfa add credentials model
+  ... 1 more
+```
+
+The ID defaults to the item ID at the start of the current branch name (`<id>-topic`), the same convention as the commit-msg hook. Pass an ID to read another item. `--limit N` defaults to 5 and limits anchors and commits separately; `--limit 0` prints the counts only. The command is read-only.
+
 ### Squash merges
 
 If you open and close an item on the same branch, a squash drops both changes to `TONKA/<id>`. Before merging, run this on the feature branch after committing the closure:
@@ -163,7 +189,7 @@ Use `fetch-depth: 0` with `actions/checkout` in CI. In a shallow clone, a missin
 
 ## Status
 
-Early, and used on its own repository. `tonka why`, `tonka review`, `tonka init` and the agent skill are in place. `tonka adopt`, release binaries and package managers are next. See [DESIGN.md](DESIGN.md) and [docs/adr](docs/adr/).
+Early, and used on its own repository. `tonka why`, `tonka review`, `tonka resume`, `tonka init` and the agent skill are in place. `tonka adopt`, release binaries and package managers are next. See [DESIGN.md](DESIGN.md) and [docs/adr](docs/adr/).
 
 ## License
 

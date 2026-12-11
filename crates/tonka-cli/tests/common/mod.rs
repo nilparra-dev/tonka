@@ -88,7 +88,12 @@ impl Repo {
     }
 
     pub fn write_items(&self, lines: &[&str]) {
-        self.write("TONKA/README", tonka_core::items::README_CONTENT);
+        // Keep the original v2 fixture stable. Its bytes affect every commit
+        // hash in the snapshots. The init tests check the current template.
+        self.write(
+            "TONKA/README",
+            "# tonka 2\n\nOne file per open item, named by its id. Delete a file to close its item.\n",
+        );
         for line in lines {
             self.write_item(line);
         }

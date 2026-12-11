@@ -2,4 +2,4 @@
 source: crates/tonka-cli/tests/cli.rs
 expression: run.stdout
 ---
-{"schema":1,"problems":[{"path":"TONKA/broken","line":1,"column":1,"rule":"item-syntax","message":"cannot parse item: invalid id \"not\""},{"path":"TONKA/other","line":1,"column":1,"rule":"item-path","message":"file name \"other\" does not match id auth-7f3k"},{"path":"TONKA/other","line":1,"column":1,"rule":"duplicate-id","message":"duplicate id auth-7f3k (also in TONKA/auth-7f3k)"},{"path":"src/a.ts","line":1,"column":4,"rule":"unknown-anchor","message":"anchor gone-1234 points to no open item in TONKA"}]}
+{"schema":1,"problems":[{"path":"TONKA/broken","line":1,"column":1,"rule":"item-syntax","id":null,"message":"cannot parse item: invalid id \"not\""},{"path":"TONKA/other","line":1,"column":1,"rule":"item-path","id":"auth-7f3k","message":"file name \"other\" does not match id auth-7f3k"},{"path":"TONKA/other","line":1,"column":1,"rule":"duplicate-id","id":"auth-7f3k","message":"duplicate id auth-7f3k (also in TONKA/auth-7f3k)"},{"path":"src/a.ts","line":1,"column":4,"rule":"unknown-anchor","id":"gone-1234","message":"anchor gone-1234 points to no open item in TONKA"}]}

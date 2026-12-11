@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::git::Git;
 use crate::id::Id;
-use crate::items::FILE_NAME;
+use crate::items::{FILE_NAME, parse_item_line};
 use crate::{Error, Result};
 
 /// The ref `lint --changed` compares against: `base` if given, otherwise
@@ -49,17 +49,29 @@ pub fn changed_since(git: &dyn Git, base: &str) -> Result<(String, ChangedLines)
 }
 
 /// The item IDs that were open before the change: the ones open now plus the
-/// ones whose `TONKA/<id>` file was deleted. This is all `lint --changed`
-/// needs, and it avoids reading the whole tree at the merge base.
+/// ones whose `TONKA/<id>` file was deleted or touched. A touched item file
+/// may have become invalid or changed its ID, so its base line or path tells
+/// what was open at the merge base. This is all `lint --changed` needs, and
+/// it avoids reading the whole tree at the merge base.
 pub fn open_ids_with_removed(current: &HashSet<Id>, changed: &ChangedLines) -> HashSet<Id> {
     let mut open = current.clone();
-    let prefix = format!("{FILE_NAME}/");
-    for path in &changed.removed_files {
-        if let Some(id) = path.strip_prefix(&prefix).and_then(Id::parse) {
+    for path in changed.removed_files.iter().chain(&changed.whole_files) {
+        if changed.added_files.contains(path) {
+            continue;
+        }
+        if let Some(id) = changed.old_item_id(path) {
+            open.insert(id.clone());
+        } else if let Some(id) = item_id_from_path(path) {
             open.insert(id);
         }
     }
     open
+}
+
+/// The ID named by a top-level `TONKA/<id>` path.
+fn item_id_from_path(path: &str) -> Option<Id> {
+    let (dir, file) = path.split_once('/')?;
+    (dir == FILE_NAME).then(|| Id::parse(file)).flatten()
 }
 
 /// Changed lines per file, from a zero-context unified diff plus the list of
@@ -70,6 +82,12 @@ pub struct ChangedLines {
     ranges: HashMap<String, Vec<(u64, u64)>>,
     whole_files: HashSet<String>,
     removed_files: HashSet<String>,
+    /// Files that did not exist at the base, so they cannot prove an item was
+    /// open there.
+    added_files: HashSet<String>,
+    /// The item ID each valid item file held before the change, from the
+    /// lines the diff removed. Missing for new and invalid-at-base files.
+    old_item_ids: HashMap<String, Id>,
 }
 
 impl ChangedLines {
@@ -77,32 +95,69 @@ impl ChangedLines {
     /// destination prefix. Deleted files are recorded separately: they have
     /// no new lines, but deleting an item file or the README is a change.
     pub fn from_diff(diff: &str, untracked: impl IntoIterator<Item = String>) -> ChangedLines {
+        let untracked: HashSet<String> = untracked.into_iter().map(item_entry).collect();
         let mut changed = ChangedLines {
-            whole_files: untracked.into_iter().collect(),
+            whole_files: untracked.clone(),
+            added_files: untracked,
             ..ChangedLines::default()
         };
         let mut current: Option<String> = None;
         let mut diff_file: Option<String> = None;
+        let mut removed_item_lines: HashMap<String, Vec<String>> = HashMap::new();
         for line in diff.lines() {
             let line = line.strip_suffix('\r').unwrap_or(line);
             if let Some(rest) = line.strip_prefix("diff --git ") {
                 current = None;
                 diff_file = diff_git_path(rest);
-            } else if let Some(path) = line.strip_prefix("+++ ") {
+                // Item files are small and have one meaningful line: any
+                // entry in the diff changes the whole file. That is what
+                // catches emptied files and extra lines.
+                if let Some(path) = &diff_file
+                    && in_items_dir(path)
+                {
+                    changed.whole_files.insert(item_entry(path.clone()));
+                }
+            } else if line.starts_with("new file mode") {
+                if let Some(path) = &diff_file
+                    && in_items_dir(path)
+                {
+                    changed.added_files.insert(item_entry(path.clone()));
+                }
+            } else if current.is_none()
+                && let Some(path) = line.strip_prefix("+++ ")
+            {
                 // Git ends the line with a tab when the path has spaces.
                 let path = path.trim_end_matches('\t');
                 if path == "/dev/null" {
-                    if let Some(path) = diff_file.take() {
-                        changed.removed_files.insert(path);
+                    // Keep the removed lines: the item's ID may differ from
+                    // its file name, and unchanged anchors still use that ID.
+                    current = diff_file.take();
+                    if let Some(path) = &current {
+                        changed.removed_files.insert(path.clone());
                     }
-                    current = None;
                 } else {
                     current = path.strip_prefix("b/").map(str::to_owned);
                 }
-            } else if let (Some(path), Some(range)) = (&current, hunk_new_range(line)) {
+            } else if line.starts_with("@@ ")
+                && let Some(path) = &current
+                && let Some(range) = hunk_new_range(line)
+            {
                 changed.ranges.entry(path.clone()).or_default().push(range);
+            } else if let Some(path) = &current
+                && in_items_dir(path)
+                && !path[FILE_NAME.len() + 1..].contains('/')
+                && let Some(text) = line.strip_prefix('-')
+            {
+                removed_item_lines
+                    .entry(path.clone())
+                    .or_default()
+                    .push(text.to_owned());
             }
         }
+        changed.old_item_ids = removed_item_lines
+            .into_iter()
+            .filter_map(|(path, lines)| Some((path, old_item_id(&lines)?)))
+            .collect();
         changed
     }
 
@@ -125,6 +180,16 @@ impl ChangedLines {
         self.removed_files.contains(path)
     }
 
+    /// The item ID `path` held before the change, when the diff removed
+    /// exactly one valid item line. `None` for new and invalid-at-base files.
+    pub fn old_item_id(&self, path: &str) -> Option<&Id> {
+        self.old_item_ids.get(path)
+    }
+
+    pub(crate) fn old_item_ids(&self) -> impl Iterator<Item = &Id> {
+        self.old_item_ids.values()
+    }
+
     /// Every file with changed lines or marked as wholly changed, sorted.
     pub fn paths(&self) -> Vec<String> {
         self.ranges
@@ -135,6 +200,35 @@ impl ChangedLines {
             .into_iter()
             .collect()
     }
+}
+
+/// The workspace reports a subdirectory as a single invalid entry at its
+/// top-level path. Git reports the files inside it instead.
+fn item_entry(mut path: String) -> String {
+    if in_items_dir(&path) {
+        let start = FILE_NAME.len() + 1;
+        if let Some(end) = path[start..].find('/') {
+            path.truncate(start + end);
+        }
+    }
+    path
+}
+
+fn in_items_dir(path: &str) -> bool {
+    path.strip_prefix(FILE_NAME)
+        .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// The ID in a base item file, or `None` when the removed lines did not form
+/// exactly one valid item line (a new, empty or already-invalid file).
+fn old_item_id(lines: &[String]) -> Option<Id> {
+    let mut lines = lines.iter().filter(|line| !line.trim().is_empty());
+    let line = lines.next()?;
+    if lines.next().is_some() {
+        return None;
+    }
+    let line = line.strip_prefix('\u{feff}').unwrap_or(line);
+    parse_item_line(line).ok().map(|item| item.id)
 }
 
 /// The `b/` path from a `diff --git a/... b/...` line. Splitting from the
@@ -221,5 +315,61 @@ diff --git a/TONKA b/TONKA
                     +++ /dev/null\n";
         let changed = ChangedLines::from_diff(diff, []);
         assert!(changed.is_removed("docs/old plan.md"));
+    }
+
+    #[test]
+    fn a_deletion_only_hunk_touches_a_whole_item_file() {
+        let diff = "diff --git a/TONKA/auth-7f3k b/TONKA/auth-7f3k\n\
+                    --- a/TONKA/auth-7f3k\n\
+                    +++ b/TONKA/auth-7f3k\n\
+                    @@ -1 +0,0 @@\n\
+                    -auth-7f3k  Passkey login\n";
+        let changed = ChangedLines::from_diff(diff, []);
+        assert!(changed.touches("TONKA/auth-7f3k"));
+        assert!(changed.contains("TONKA/auth-7f3k", 1));
+        assert!(changed.contains("TONKA/auth-7f3k", 99));
+        assert_eq!(changed.paths(), ["TONKA/auth-7f3k"]);
+    }
+
+    #[test]
+    fn an_empty_new_item_file_is_touched() {
+        let diff = "diff --git a/TONKA/new-1234 b/TONKA/new-1234\n\
+                    new file mode 100644\n\
+                    index 0000000..e69de29\n";
+        let changed = ChangedLines::from_diff(diff, []);
+        assert!(changed.touches("TONKA/new-1234"));
+        assert_eq!(changed.paths(), ["TONKA/new-1234"]);
+    }
+
+    #[test]
+    fn a_new_item_path_does_not_prove_it_was_open() {
+        let diff = "diff --git a/TONKA/new-1234 b/TONKA/new-1234\n\
+                    new file mode 100644\n\
+                    --- /dev/null\n\
+                    +++ b/TONKA/new-1234\n\
+                    @@ -0,0 +1 @@\n\
+                    +new-1234  New item\n";
+        let changed = ChangedLines::from_diff(diff, ["TONKA/other-2345".to_owned()]);
+        let open = open_ids_with_removed(&HashSet::new(), &changed);
+        assert!(open.is_empty());
+    }
+
+    #[test]
+    fn a_touched_item_path_proves_its_id_was_open() {
+        let diff = "diff --git a/TONKA/auth-7f3k b/TONKA/auth-7f3k\n\
+                    --- a/TONKA/auth-7f3k\n\
+                    +++ b/TONKA/auth-7f3k\n\
+                    @@ -1 +1 @@\n\
+                    -auth-7f3k  Passkey login\n\
+                    +bill-2m9q  Signed out\n";
+        let changed = ChangedLines::from_diff(diff, []);
+        assert_eq!(
+            changed.old_item_id("TONKA/auth-7f3k").map(Id::as_str),
+            Some("auth-7f3k")
+        );
+        let current = HashSet::from([Id::parse("bill-2m9q").unwrap()]);
+        let open = open_ids_with_removed(&current, &changed);
+        assert!(open.contains(&Id::parse("auth-7f3k").unwrap()));
+        assert!(open.contains(&Id::parse("bill-2m9q").unwrap()));
     }
 }

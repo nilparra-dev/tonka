@@ -1,21 +1,26 @@
 //! The anchor scanner. One regex over every text file that is not ignored,
 //! with no attempt to understand comment syntax. See ADR-0002.
 
+use std::collections::HashSet;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use grep_regex::RegexMatcher;
 use grep_searcher::{BinaryDetection, Searcher, SearcherBuilder, Sink, SinkMatch};
-use ignore::{WalkBuilder, WalkState};
+use ignore::{DirEntry, WalkBuilder, WalkState};
 use regex::bytes::Regex;
 
-use crate::id::Id;
+use crate::id::{self, Id};
 use crate::items::FILE_NAME;
 
 /// The anchor regex from ADR-0002. Changing it changes what counts as an
 /// anchor in other people's code.
 pub const ANCHOR_PATTERN: &str = r"\b(TODO|FIXME|HACK)\(([a-z][a-z0-9]*-[0-9a-hjkmnp-tv-z]{4})\)";
+
+/// The same shape as `ANCHOR_PATTERN` but with any ASCII alphanumeric suffix.
+/// `Id::parse` separates valid anchors from potential typos in this single pass.
+const LOOKALIKE_PATTERN: &str = r"\b(TODO|FIXME|HACK)\(([a-z][a-z0-9]*-[0-9A-Za-z]{4})\)";
 
 /// Comment closers stripped from the end of an anchor's text.
 const COMMENT_CLOSERS: &[&str] = &["*/", "-->"];
@@ -36,10 +41,33 @@ pub struct Anchor {
     pub text: String,
 }
 
+/// An anchor-shaped ID with exactly one character the ID alphabet forbids,
+/// such as `TODO(auth-7f3i)`. It may be a typo of an open item; `lint` decides
+/// that by looking for a single matching open ID in the same area.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MalformedAnchor {
+    /// Path relative to the scan root, always with `/` separators.
+    pub path: String,
+    /// 1-based line number.
+    pub line: u64,
+    /// 1-based character column where the marker starts.
+    pub column: u64,
+    /// `TODO`, `FIXME` or `HACK`.
+    pub kind: String,
+    /// The text between the parentheses, which is not a valid ID.
+    pub id: String,
+    /// What follows the marker on the same line, without the leading `:` and
+    /// without a trailing comment closer.
+    pub text: String,
+}
+
 #[derive(Debug, Default)]
 pub struct Scan {
     /// Sorted by path, line and column.
     pub anchors: Vec<Anchor>,
+    /// Anchor-shaped IDs with one character outside the alphabet, sorted by
+    /// path, line and column. Most are unrelated labels, not typos.
+    pub malformed: Vec<MalformedAnchor>,
     /// Files or folders that could not be read. The scan goes on without them.
     pub warnings: Vec<String>,
 }
@@ -48,40 +76,77 @@ pub struct Scan {
 /// exclude, including hidden files, skipping `.git`, binary files and the
 /// `TONKA` directory.
 pub fn scan(root: &Path) -> Scan {
-    run_walker(WalkBuilder::new(root), root)
+    run_walker(root, |_| true)
 }
 
 /// Scans only the given paths, relative to `root`. Used by `lint --changed`
 /// so a one-file change doesn't walk the whole repository.
+///
+/// The walk starts at `root` and is pruned to the targets' ancestors. Adding
+/// the files as walk roots would search them even when `.gitignore`, `.ignore`
+/// or a `TONKA` directory excludes them, because the walker only applies
+/// ignore rules below its roots. Starting at `root` keeps the same exclusions
+/// as a full scan, nested ignore files included, without reading unrelated
+/// directories.
 pub fn scan_paths(root: &Path, paths: &[String]) -> Scan {
     let items_prefix = format!("{FILE_NAME}/");
-    let mut paths = paths.iter().filter(|path| {
-        !path.is_empty() && path.as_str() != FILE_NAME && !path.starts_with(items_prefix.as_str())
-    });
-    let Some(first) = paths.next() else {
+    let targets: HashSet<PathBuf> = paths
+        .iter()
+        .filter(|path| {
+            !path.is_empty()
+                && path.as_str() != FILE_NAME
+                && !path.starts_with(items_prefix.as_str())
+        })
+        .map(|path| root.join(path))
+        .collect();
+    if targets.is_empty() {
         return Scan::default();
-    };
-    let mut builder = WalkBuilder::new(root.join(first.as_str()));
-    for path in paths {
-        builder.add(root.join(path.as_str()));
     }
-    run_walker(builder, root)
+
+    let mut ancestors = HashSet::new();
+    for target in &targets {
+        for dir in target.ancestors().skip(1) {
+            if dir == root || !ancestors.insert(dir.to_path_buf()) {
+                break;
+            }
+        }
+    }
+    let directories: HashSet<_> = targets
+        .iter()
+        .filter(|path| path.is_dir())
+        .cloned()
+        .collect();
+    run_walker(root, move |entry| {
+        let path = entry.path();
+        entry.depth() == 0
+            || targets.contains(path)
+            || ancestors.contains(path)
+            || (!directories.is_empty() && path.ancestors().any(|dir| directories.contains(dir)))
+    })
 }
 
-fn run_walker(mut builder: WalkBuilder, root: &Path) -> Scan {
+fn run_walker<F>(root: &Path, filter: F) -> Scan
+where
+    F: Fn(&DirEntry) -> bool + Send + Sync + 'static,
+{
+    let mut builder = WalkBuilder::new(root);
     builder
         .hidden(false)
         .require_git(false)
-        .filter_entry(|entry| entry.file_name() != ".git" && entry.file_name() != FILE_NAME);
-    let matcher = RegexMatcher::new(ANCHOR_PATTERN).expect("the anchor pattern is valid");
-    let regex = Regex::new(ANCHOR_PATTERN).expect("the anchor pattern is valid");
+        .filter_entry(move |entry| {
+            entry.file_name() != ".git" && entry.file_name() != FILE_NAME && filter(entry)
+        });
+    let matcher = RegexMatcher::new(LOOKALIKE_PATTERN).expect("the anchor pattern is valid");
+    let regex = Regex::new(LOOKALIKE_PATTERN).expect("the anchor pattern is valid");
     let anchors = Mutex::new(Vec::new());
+    let malformed = Mutex::new(Vec::new());
     let warnings = Mutex::new(Vec::new());
 
     builder.build_parallel().run(|| {
         let matcher = matcher.clone();
         let regex = regex.clone();
         let anchors = &anchors;
+        let malformed = &malformed;
         let warnings = &warnings;
         let mut searcher = SearcherBuilder::new()
             .binary_detection(BinaryDetection::quit(0))
@@ -104,11 +169,17 @@ fn run_walker(mut builder: WalkBuilder, root: &Path) -> Scan {
                 regex: &regex,
                 path: &path,
                 found: Vec::new(),
+                malformed: Vec::new(),
                 binary: false,
             };
             match searcher.search_path(&matcher, entry.path(), &mut sink) {
-                Ok(()) if !sink.binary && !sink.found.is_empty() => {
-                    anchors.lock().unwrap().extend(sink.found);
+                Ok(()) if !sink.binary => {
+                    if !sink.found.is_empty() {
+                        anchors.lock().unwrap().extend(sink.found);
+                    }
+                    if !sink.malformed.is_empty() {
+                        malformed.lock().unwrap().extend(sink.malformed);
+                    }
                 }
                 Ok(()) => {}
                 Err(err) => warnings.lock().unwrap().push(format!("{path}: {err}")),
@@ -119,15 +190,22 @@ fn run_walker(mut builder: WalkBuilder, root: &Path) -> Scan {
 
     let mut anchors = anchors.into_inner().unwrap();
     anchors.sort_by(|a, b| (&a.path, a.line, a.column).cmp(&(&b.path, b.line, b.column)));
+    let mut malformed = malformed.into_inner().unwrap();
+    malformed.sort_by(|a, b| (&a.path, a.line, a.column).cmp(&(&b.path, b.line, b.column)));
     let mut warnings = warnings.into_inner().unwrap();
     warnings.sort();
-    Scan { anchors, warnings }
+    Scan {
+        anchors,
+        malformed,
+        warnings,
+    }
 }
 
 struct Collector<'a> {
     regex: &'a Regex,
     path: &'a str,
     found: Vec<Anchor>,
+    malformed: Vec<MalformedAnchor>,
     binary: bool,
 }
 
@@ -151,16 +229,27 @@ impl Sink for Collector<'_> {
                 .map_or(bytes.len(), |next| next.start());
             // Both groups only match ASCII, so they are valid UTF-8.
             let kind = String::from_utf8_lossy(&caps[1]).into_owned();
-            let id = Id::parse(&String::from_utf8_lossy(&caps[2]))
-                .expect("the anchor pattern only matches valid IDs");
-            self.found.push(Anchor {
-                path: self.path.to_owned(),
-                line: line_number,
-                column,
-                kind,
-                id,
-                text: anchor_text(&bytes[whole.end()..text_end]),
-            });
+            let raw_id = String::from_utf8_lossy(&caps[2]);
+            let text = anchor_text(&bytes[whole.end()..text_end]);
+            match Id::parse(&raw_id) {
+                Some(id) => self.found.push(Anchor {
+                    path: self.path.to_owned(),
+                    line: line_number,
+                    column,
+                    kind,
+                    id,
+                    text,
+                }),
+                None if typo_position(&raw_id).is_some() => self.malformed.push(MalformedAnchor {
+                    path: self.path.to_owned(),
+                    line: line_number,
+                    column,
+                    kind,
+                    id: raw_id.into_owned(),
+                    text,
+                }),
+                None => {}
+            }
         }
         Ok(true)
     }
@@ -182,6 +271,23 @@ fn anchor_text(rest: &[u8]) -> String {
         }
     }
     text.to_owned()
+}
+
+/// Byte offset in the full ID of the sole invalid suffix character, if any.
+pub(crate) fn typo_position(s: &str) -> Option<usize> {
+    let (area, suffix) = s.split_once('-')?;
+    if !id::is_area(area)
+        || suffix.len() != id::SUFFIX_LEN
+        || !suffix.bytes().all(|b| b.is_ascii_alphanumeric())
+    {
+        return None;
+    }
+    let mut invalid = suffix
+        .bytes()
+        .enumerate()
+        .filter(|(_, b)| !id::ALPHABET.contains(b));
+    let (index, _) = invalid.next()?;
+    invalid.next().is_none().then_some(area.len() + 1 + index)
 }
 
 fn relative_path(root: &Path, path: &Path) -> String {

@@ -8,18 +8,16 @@
 //!
 //! Exits with 1 when a measurement is over the budget in DESIGN.md.
 
-use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use tonka_core::changes;
-use tonka_core::git::{Git, ShellGit};
+use tonka_core::check;
+use tonka_core::git::ShellGit;
 use tonka_core::history::DEFAULT_HISTORY;
 use tonka_core::id::Id;
 use tonka_core::items::README_CONTENT;
-use tonka_core::lint;
 use tonka_core::show;
 use tonka_core::workspace::Workspace;
 
@@ -47,69 +45,34 @@ fn main() {
     .expect("show")
     .expect("the benchmark item is open");
     let show_time = start.elapsed();
-    assert!(!report.anchors.is_empty());
+    assert_eq!(report.anchors.len(), files.div_ceil(1000));
 
     // Make the working tree differ from HEAD so lint --changed has work.
-    fs::write(root.join("src/file-0.ts"), "// changed\n").expect("write a changed file");
+    fs::write(
+        root.join("src/file-0.ts"),
+        format!("// TODO({id}): changed\n"),
+    )
+    .expect("write a changed file");
 
     let start = Instant::now();
-    let t = Instant::now();
-    let items = workspace.load_items().expect("items").expect("TONKA/");
-    let load_time = t.elapsed();
-
-    let t = Instant::now();
-    let base = changes::resolve_base(&git, None).expect("a base branch");
-    let resolve_time = t.elapsed();
-
-    let t = Instant::now();
-    let (merge_base, changed) = changes::changed_since(&git, &base).expect("a changed set");
-    let diff_time = t.elapsed();
-
-    let t = Instant::now();
-    let current_open: HashSet<Id> = items.items().map(|(_, item)| item.id.clone()).collect();
-    let base_open = changes::open_ids_with_removed(&current_open, &changed);
-    let base_items_time = t.elapsed();
-
-    let t = Instant::now();
-    let scan = workspace.scan_paths(&changed.paths());
-    let scan_time = t.elapsed();
-
-    let t = Instant::now();
-    let mut problems = lint::lint(Some(&items), &scan.anchors);
-    let rules_time = t.elapsed();
-
-    let t = Instant::now();
-    problems = lint::only_changed(problems, &changed, &base_open, &current_open);
-    let filter_time = t.elapsed();
-
-    let t = Instant::now();
-    let commits = git
-        .log(Some(&format!("{merge_base}..HEAD")), None)
-        .expect("commits");
-    let log_time = t.elapsed();
-
-    let t = Instant::now();
-    let mut known = current_open;
-    known.extend(base_open.iter().cloned());
-    for commit in &commits {
-        for value in &commit.work {
-            if let Some(id) = Id::parse(value)
-                && !known.contains(&id)
-                && git
-                    .path_has_history(&format!("TONKA/{}", id.as_str()))
-                    .expect("path history")
-            {
-                known.insert(id);
-            }
-        }
-    }
-    let known_time = t.elapsed();
-
-    let t = Instant::now();
-    problems.extend(lint::lint_trailers(&commits, &known));
-    let trailers_time = t.elapsed();
+    let lint = check::run(
+        &workspace,
+        &git,
+        check::Options {
+            changed: true,
+            base: None,
+            all_history: false,
+        },
+    )
+    .expect("lint --changed");
     let lint_time = start.elapsed();
 
+    assert!(lint.problems.is_empty(), "{:?}", lint.problems);
+    assert!(lint.incomplete_history.is_none());
+    assert_eq!(lint.changed_paths, 1, "the benchmark change is missing");
+    assert_eq!(lint.anchors, 1, "expected only the changed file's anchor");
+
+    let timings = &lint.timings;
     let factor = if cfg!(windows) { 1.5 } else { 1.0 };
     let base_show = if files <= 10_000 {
         Duration::from_millis(300)
@@ -137,14 +100,14 @@ fn main() {
         println!("  (budgets include the {factor}x Windows factor)");
     }
     println!(
-        "  load {load_time:.1?}, base {resolve_time:.1?}, diff {diff_time:.1?}, \
-         base items {base_items_time:.1?}"
+        "  load {:.1?}, base {:.1?}, diff {:.1?}, base items {:.1?}",
+        timings.items, timings.base, timings.diff, timings.base_items
     );
     println!(
-        "  scan {scan_time:.1?}, rules {rules_time:.1?}, filter {filter_time:.1?}, \
-         log {log_time:.1?}, known {known_time:.1?}, trailers {trailers_time:.1?}"
+        "  scan {:.1?}, rules {:.1?}, filter {:.1?}, log {:.1?}, known {:.1?}, trailers {:.1?}",
+        timings.scan, timings.rules, timings.filter, timings.log, timings.known, timings.trailers
     );
-    println!("anchors: {}", scan.anchors.len());
+    println!("anchors: {}", lint.anchors);
 
     if show_time > show_budget || lint_time > lint_budget {
         eprintln!("over budget");

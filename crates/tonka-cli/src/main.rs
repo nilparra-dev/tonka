@@ -3,7 +3,6 @@
 
 mod output;
 
-use std::collections::HashSet;
 use std::env;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -11,13 +10,12 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use tonka_core::Error;
-use tonka_core::changes;
-use tonka_core::git::{Commit, Git, ShellGit};
+use tonka_core::check;
+use tonka_core::git::ShellGit;
 use tonka_core::history::{DEFAULT_HISTORY, ItemsHistory};
 use tonka_core::hook;
 use tonka_core::id::{Id, normalize_area};
 use tonka_core::items::FILE_NAME;
-use tonka_core::lint::{self, Problem};
 use tonka_core::list;
 use tonka_core::show;
 use tonka_core::why;
@@ -87,8 +85,14 @@ enum Command {
         /// `file:line`, relative to the repo root or absolute.
         location: String,
     },
-    /// Close an item. Fails while anchors still point to it.
-    Done { id: String },
+    /// Close an item. Fails while anchors still point to it or its text is
+    /// not committed.
+    Done {
+        id: String,
+        /// Close even if the item's title or description was never committed.
+        #[arg(long)]
+        discard: bool,
+    },
     /// Check anchors, the items directory and trailers. Exits with 1 on problems.
     Lint {
         /// Only check lines and commits that differ from the default branch.
@@ -138,19 +142,49 @@ enum Format {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(err) => return clap_error(&err, wants_json()),
+    };
+    let json = cli.json;
     match run(cli) {
         Ok(code) => code,
-        Err(err) => {
-            eprintln!("tonka: {err}");
-            ExitCode::from(EXIT_ERROR)
-        }
+        Err(err) => failure(json, output::error_code(&err), &[err.to_string()]),
     }
+}
+
+fn failure(json: bool, code: &str, messages: &[String]) -> ExitCode {
+    if json {
+        emit(&output::error_json(code, &messages.join("\n")));
+    }
+    for message in messages {
+        eprintln!("tonka: {message}");
+    }
+    ExitCode::from(EXIT_ERROR)
+}
+
+/// Whether `--json` was asked for, even when clap rejects the rest of the
+/// command line. Arguments after `--` are values, not flags.
+fn wants_json() -> bool {
+    env::args_os()
+        .skip(1)
+        .take_while(|arg| arg != "--")
+        .any(|arg| arg == "--json")
+}
+
+/// Prints a clap error the way clap does. Help and version keep their text and
+/// exit code; only usage errors become JSON, and only with `--json`.
+fn clap_error(err: &clap::Error, json: bool) -> ExitCode {
+    if json && err.use_stderr() {
+        emit(&output::error_json("usage", err.to_string().trim_end()));
+    }
+    let _ = err.print();
+    ExitCode::from(if err.use_stderr() { EXIT_ERROR } else { 0 })
 }
 
 fn run(cli: Cli) -> Result<ExitCode, Error> {
     if let Command::Help { topic } = &cli.command {
-        return Ok(help(topic));
+        return Ok(help(topic, cli.json));
     }
 
     let cwd = env::current_dir()
@@ -158,6 +192,22 @@ fn run(cli: Cli) -> Result<ExitCode, Error> {
     let workspace = Workspace::discover(&cwd, &ShellGit::new(&cwd))?;
     let git = ShellGit::new(workspace.root());
     let json = cli.json;
+
+    // Commands that answer from history say so when the clone is shallow,
+    // instead of presenting a partial answer as the whole one.
+    let hidden = match &cli.command {
+        Command::Ls { done: true, .. } => {
+            Some("items closed in older commits may be missing from `ls --done`")
+        }
+        Command::Show { .. } => Some("older commits and a closed item's history may be missing"),
+        Command::Why { .. } => Some("`git blame` and older `Work:` trailers may be missing"),
+        _ => None,
+    };
+    if let Some(hidden) = hidden
+        && let Some(warning) = check::shallow_warning(&git, hidden)?
+    {
+        warn(&[warning]);
+    }
 
     match cli.command {
         Command::Init => {
@@ -235,20 +285,42 @@ fn run(cli: Cli) -> Result<ExitCode, Error> {
             let report = why::trace(&git, items.as_ref(), &path, line)?;
             emit(&output::why(&report, json));
         }
-        Command::Done { id } => {
+        Command::Done { id, discard } => {
             let id = parse_id(&id)?;
-            match workspace.close_item(&id)? {
+            let closed = if discard {
+                workspace.discard_item(&id)?
+            } else {
+                workspace.close_item(&id)?
+            };
+            match closed {
                 Closed::Closed(item) => emit(&output::done(&item, json)),
                 Closed::AnchorsLeft(anchors) => {
-                    eprint!("{}", output::anchors_left(&id, &anchors));
-                    return Ok(ExitCode::from(EXIT_ERROR));
+                    let message = output::anchors_left_message(&id, &anchors);
+                    return Ok(failure(json, "anchors_left", &[message]));
                 }
                 Closed::Warnings(warnings) => {
-                    eprintln!("tonka: cannot close {id}, the scan could not read every file:");
-                    for warning in warnings {
-                        eprintln!("tonka: warning: {warning}");
-                    }
-                    return Ok(ExitCode::from(EXIT_ERROR));
+                    let mut messages = vec![format!(
+                        "cannot close {id}, the scan could not read every file:"
+                    )];
+                    messages.extend(warnings.iter().map(|warning| format!("warning: {warning}")));
+                    return Ok(failure(json, "scan_warnings", &messages));
+                }
+                Closed::Uncommitted { modified } => {
+                    let reason = if modified {
+                        "has uncommitted changes"
+                    } else {
+                        "is not recorded in HEAD"
+                    };
+                    return Ok(failure(
+                        json,
+                        "uncommitted_item",
+                        &[
+                            format!("cannot close {id}, {FILE_NAME}/{id} {reason}"),
+                            format!(
+                                "commit it first to keep its text, or run `tonka done {id} --discard` to discard it"
+                            ),
+                        ],
+                    ));
                 }
             }
         }
@@ -258,15 +330,13 @@ fn run(cli: Cli) -> Result<ExitCode, Error> {
             format,
             all_history,
         } => {
-            return run_lint(
-                &workspace,
-                &git,
+            let options = check::Options {
                 changed,
-                base.as_deref(),
-                format,
+                base: base.as_deref(),
                 all_history,
-                json,
-            );
+            };
+            let report = check::run(&workspace, &git, options)?;
+            return Ok(print_lint(&report, format, json));
         }
         Command::Hook { command } => match command {
             HookCommand::Install { force } => {
@@ -282,105 +352,34 @@ fn run(cli: Cli) -> Result<ExitCode, Error> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn run_lint(
-    workspace: &Workspace,
-    git: &dyn Git,
-    changed: bool,
-    base: Option<&str>,
-    format: Format,
-    all_history: bool,
-    json: bool,
-) -> Result<ExitCode, Error> {
-    let items = workspace.load_items()?;
-    let current_open: HashSet<Id> = items
-        .iter()
-        .flat_map(|items| items.items())
-        .map(|(_, item)| item.id.clone())
-        .collect();
-
-    let (mut problems, commits, known) = if changed {
-        let base = changes::resolve_base(git, base)?;
-        let (merge_base, changed_lines) = changes::changed_since(git, &base)?;
-        let base_open = changes::open_ids_with_removed(&current_open, &changed_lines);
-        // Scanning every file is only needed when an item disappeared and its
-        // anchors could be anywhere. For normal changes, scan the diff only.
-        let scan = if base_open.difference(&current_open).next().is_some() {
-            workspace.scan()
-        } else {
-            workspace.scan_paths(&changed_lines.paths())
-        };
-        let mut problems = lint::lint(items.as_ref(), &scan.anchors);
-        add_scan_warnings(&mut problems, &scan.warnings);
-        problems = lint::only_changed(problems, &changed_lines, &base_open, &current_open);
-        let commits = git.log(Some(&format!("{merge_base}..HEAD")), None)?;
-        let known = known_for_changed(git, &current_open, &base_open, &commits)?;
-        (problems, commits, known)
-    } else {
-        let scan = workspace.scan();
-        let mut problems = lint::lint(items.as_ref(), &scan.anchors);
-        add_scan_warnings(&mut problems, &scan.warnings);
-        let commits = git.log(None, (!all_history).then_some(DEFAULT_HISTORY))?;
-        let mut known = current_open.clone();
-        known.extend(ItemsHistory::read(git, None)?.ever_added());
-        (problems, commits, known)
-    };
-
-    problems.extend(lint::lint_trailers(&commits, &known));
-
+fn print_lint(report: &check::Report, format: Format, json: bool) -> ExitCode {
     let text = match (json, format) {
-        (true, _) => output::lint_json(&problems),
-        (false, Format::Text) => output::lint_text(&problems),
-        (false, Format::Github) => output::lint_github(&problems),
+        (true, _) => output::lint_json(&report.problems, report.incomplete_history.as_deref()),
+        (false, Format::Text) => output::lint_text(&report.problems),
+        (false, Format::Github) => output::lint_github(&report.problems),
     };
     emit(&text);
-    if problems.is_empty() {
-        return Ok(ExitCode::SUCCESS);
+    if !report.problems.is_empty() {
+        let noun = if report.problems.len() == 1 {
+            "problem"
+        } else {
+            "problems"
+        };
+        eprintln!("tonka: {} {noun}", report.problems.len());
     }
-    let noun = if problems.len() == 1 {
-        "problem"
-    } else {
-        "problems"
-    };
-    eprintln!("tonka: {} {noun}", problems.len());
-    Ok(ExitCode::from(EXIT_PROBLEMS))
-}
-
-fn add_scan_warnings(problems: &mut Vec<Problem>, warnings: &[String]) {
-    for warning in warnings {
-        problems.push(Problem {
-            path: FILE_NAME.to_owned(),
-            line: 0,
-            column: 0,
-            rule: lint::rule::SCAN_WARNING,
-            id: None,
-            message: warning.clone(),
-        });
+    if let Some(diagnostic) = &report.incomplete_history {
+        eprintln!("tonka: {diagnostic}");
+        return ExitCode::from(EXIT_ERROR);
     }
-}
-
-/// Check file history and paired squash trailers only for unresolved links.
-fn known_for_changed(
-    git: &dyn Git,
-    current: &HashSet<Id>,
-    base: &HashSet<Id>,
-    commits: &[Commit],
-) -> Result<HashSet<Id>, Error> {
-    let mut known = current.clone();
-    known.extend(base.iter().cloned());
-    if commits
-        .iter()
-        .flat_map(|commit| &commit.work)
-        .filter_map(|value| Id::parse(value))
-        .any(|id| !known.contains(&id))
-    {
-        known.extend(ItemsHistory::read(git, None)?.ever_added());
+    if !report.problems.is_empty() {
+        return ExitCode::from(EXIT_PROBLEMS);
     }
-    Ok(known)
+    ExitCode::SUCCESS
 }
 
 /// `tonka help agents` prints the agent guide. Anything else is passed to
 /// clap as `tonka <topic> --help`.
-fn help(topic: &[String]) -> ExitCode {
+fn help(topic: &[String], json: bool) -> ExitCode {
     if topic == ["agents"] {
         emit(output::AGENT_GUIDE);
         return ExitCode::SUCCESS;
@@ -389,10 +388,7 @@ fn help(topic: &[String]) -> ExitCode {
         .chain(topic.iter().map(String::as_str))
         .chain(std::iter::once("--help"));
     match Cli::try_parse_from(args) {
-        Err(err) => {
-            let _ = err.print();
-            ExitCode::from(if err.use_stderr() { EXIT_ERROR } else { 0 })
-        }
+        Err(err) => clap_error(&err, json),
         Ok(_) => ExitCode::SUCCESS,
     }
 }

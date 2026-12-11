@@ -29,6 +29,12 @@ jobs:
       - run: cargo test --workspace
       # tonka tracks its own development, so its own lint must pass.
       - run: cargo run --quiet -p tonka -- lint --format github
+      - name: Check the pull request against its actual base
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: cargo run --quiet -p tonka -- lint --changed --base "$BASE_SHA" --format github
 
   perf:
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'

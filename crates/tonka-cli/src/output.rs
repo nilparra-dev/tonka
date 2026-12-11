@@ -6,6 +6,7 @@ use std::fmt::Write;
 use std::path::Path;
 
 use serde_json::{Value, json};
+use tonka_core::Error;
 use tonka_core::history::ClosedItem;
 use tonka_core::hook::Installed;
 use tonka_core::id::Id;
@@ -16,6 +17,25 @@ use tonka_core::scan::Anchor;
 use tonka_core::show::Report;
 
 const SCHEMA: u32 = 1;
+
+/// Stable code for an error from `tonka-core`, for `--json`. Scripts branch on
+/// this instead of the message, which is for people.
+pub fn error_code(error: &Error) -> &'static str {
+    match error {
+        Error::Io { .. } => "io_error",
+        Error::Git(_) => "git_error",
+        Error::Invalid(_) => "invalid_input",
+    }
+}
+
+/// A JSON error document. Errors print one object on stdout, so a script can
+/// read stdout as one document even when the command fails.
+pub fn error_json(code: &str, message: &str) -> String {
+    to_line(json!({
+        "schema": SCHEMA,
+        "error": { "code": code, "message": message },
+    }))
+}
 
 /// `tonka help agents`. Agents read this once and then rely on it, so it is
 /// part of the output contract too.
@@ -30,12 +50,14 @@ tonka ls [--area A]          open items: id, anchor count, title, owners
 tonka ls --done              closed items: id, closing commit, title, owners
 tonka init                   create TONKA/ and add the work-tracking line to AGENTS.md
 tonka new \"title\" [--area A] create an item and print its id
-tonka done <id>              close an item; fails while its TODO comments remain
+tonka done <id>              close a committed item once all anchors are gone
 tonka lint [--changed]       check anchors, TONKA/ and trailers; exit 1 on problems
 
-Plan a change by writing `TODO(<id>): <step>` comments where each change goes,
-and delete each one when its step is done. Commits on a branch named <id>-topic
-get the trailer from the hook (tonka hook install). Every command takes --json.
+Commit the item with its `TODO(<id>): <step>` comments. Remove each comment
+when its step is done. Commit the deletion after closing the item. On a branch
+named <id>-topic, tonka hook install adds the trailer to future commits.
+For a squash that drops the item file, include both lines from
+`tonka show <id> --trailers` in the final commit message.
 ";
 
 pub fn new_item(item: &Item, as_json: bool) -> String {
@@ -252,17 +274,17 @@ pub fn done(item: &Item, as_json: bool) -> String {
     format!("{} done\n", item.id)
 }
 
-/// The refusal `tonka done` prints to stderr.
-pub fn anchors_left(id: &Id, anchors: &[Anchor]) -> String {
+/// The refusal without the `tonka: ` prefix, for the JSON error message.
+pub fn anchors_left_message(id: &Id, anchors: &[Anchor]) -> String {
     let noun = if anchors.len() == 1 {
         "anchor"
     } else {
         "anchors"
     };
     format!(
-        "tonka: {id} still has {} {noun}, remove them first\n{}",
+        "{id} still has {} {noun}, remove them first\n{}",
         anchors.len(),
-        anchor_lines(anchors)
+        anchor_lines(anchors).trim_end_matches('\n')
     )
 }
 
@@ -320,20 +342,33 @@ pub fn lint_github(problems: &[Problem]) -> String {
         .collect()
 }
 
-pub fn lint_json(problems: &[Problem]) -> String {
-    to_line(json!({
+pub fn lint_json(problems: &[Problem], incomplete: Option<&str>) -> String {
+    let mut result = json!({
         "schema": SCHEMA,
-        "problems": problems.iter().map(|p| {
+        "problems": problems_json(problems),
+    });
+    if let Some(message) = incomplete {
+        result["error"] = json!({"code": "incomplete_history", "message": message});
+    }
+    to_line(result)
+}
+
+/// One JSON value per problem, with the item's ID when the problem has one.
+fn problems_json(problems: &[Problem]) -> Vec<Value> {
+    problems
+        .iter()
+        .map(|p| {
             let position = |n: u64| if n == 0 { Value::Null } else { json!(n) };
             json!({
                 "path": p.path,
                 "line": position(p.line),
                 "column": position(p.column),
                 "rule": p.rule,
+                "id": p.id.as_ref().map(Id::as_str),
                 "message": p.message,
             })
-        }).collect::<Vec<_>>(),
-    }))
+        })
+        .collect()
 }
 
 fn item_json(item: &Item, status: &str) -> Value {

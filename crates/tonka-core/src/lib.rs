@@ -6,6 +6,7 @@
 //! crate prints to the console or exits the process; that is the CLI's job.
 
 pub mod changes;
+pub mod check;
 mod error;
 #[cfg(test)]
 mod fake;

@@ -28,6 +28,7 @@ Option 2.
 - Exit codes: 0 success, 1 `lint` found problems, 2 usage or environment error.
 - `lint` prints `file:line:col: message`, and `--format github` prints GitHub Actions annotations.
 - `why` prints one line per `Work:` item, or `path:line unknown commit` when the commit has no trailer. JSON uses `commit: null` for an uncommitted line.
+- With `--json`, errors that exit with 2 return one document on stdout with `error.code` and `error.message`. When lint cannot verify history, the same document includes the other `problems`. Each problem has an `id` string or `null` if there is no known item ID.
 - Colour only on a TTY, and never when `NO_COLOR` is set.
 
 These follow the Command Line Interface Guidelines (clig.dev).

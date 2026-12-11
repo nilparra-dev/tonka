@@ -43,7 +43,7 @@ We looked at what exists in late 2026. Each tool covers one part of the problem 
 | Requirements tracing | OpenFastTrace, sphinx-needs | Tags in code point to requirements, and a report shows coverage. This is the closest idea to ours. | Built for safety-critical projects, too heavy for everyday use. |
 | Repo context | Nested AGENTS.md | A cross-tool standard. | A 2026 ETH Zurich study reportedly found README-style AGENTS.md files slightly hurt agents and raised token use by more than 20%. We have not checked the paper itself. Either way, context should be minimal. |
 
-The gap is a light way to link three things: anchors in the code, units of work, and git history. The part nobody else does is going back from a line of code to the work that produced it, which `tonka why` covers.
+[GitLens](https://help.gitkraken.com/gitlens/gitlens-docs-home/) links lines to commits, issues and PRs. [TickGit](https://github.com/augmentable-dev/tickgit) follows TODOs through git history. `tonka` links anchors, local item files and commit trailers in a CLI that works offline. A `Work:` trailer describes a commit. On its own it cannot attribute individual lines to different tasks within that commit.
 
 ## Design
 
@@ -114,7 +114,7 @@ See [ADR-0002](docs/adr/0002-anchor-syntax.md).
 
 #### No `@work` markers
 
-A separate "this code implements the item" marker was considered and dropped. The permanent trace from code to intent already exists: `git blame` on a line gives the commit, and the commit carries a `Work:` trailer. `tonka why` follows that chain.
+`tonka why` uses `git blame` to find the last commit that touched a line and lists the items in its `Work:` trailers. A commit can cover several unrelated changes. `--explain` distinguishes a direct anchor on the requested line from a link to the commit as a whole.
 
 ```
 $ tonka why src/auth/webauthn.ts:42
@@ -201,9 +201,9 @@ See [ADR-0003](docs/adr/0003-id-format.md).
 |---|---|
 | `tonka init` | Creates `TONKA/` and adds the work-tracking section to `AGENTS.md` |
 | `tonka new "title" [--area auth]` | Creates an item and prints its ID. The area defaults to the current folder, then to the repo name |
-| `tonka ls [--area] [--done]` | Lists open items with their anchor count. `--done` lists closed ones from git history |
-| `tonka show <id>` | Description, anchors and commits for one item |
-| `tonka why <file:line>` | Follows `git blame` and the `Work:` trailer back to the item behind a line |
+| `tonka ls [--area A] [--done] [--limit N]` | Lists open items with their anchor count. `--done` lists closed ones from git history |
+| `tonka show <id> [--limit N]` | Description, anchors and commits for one item. `--trailers` exports a committed closure for a squash |
+| `tonka why <file:line> [--explain]` | Lists the items linked to the commit. `--explain` also checks the line for anchors and labels each source |
 | `tonka adopt [path] [--write]` | Gives IDs to plain TODOs. Dry run unless `--write` is passed. Planned |
 | `tonka done <id> [--discard]` | Deletes the item's file. `--discard` allows loss of uncommitted item text. Anchors still block closure |
 | `tonka lint [--changed] [--format github]` | Checks anchors, item files and trailers. For CI and pre-commit |
@@ -255,7 +255,7 @@ It rewrites other people's code, so it is careful by default.
 
 - `tonka show` reads trailers from the latest 5,000 commits by default. `--all-history` removes that limit. The lookup for an individual closed item follows its file path back through all available history.
 - `tonka lint --changed` scans only the changed files unless an item disappeared, in which case it scans for anchors that just became orphaned.
-- A benchmark in CI runs against a generated repo of each size. A cache gets designed only when this budget breaks.
+- The file benchmark runs the same `check::run` as the CLI. The history benchmark measures a different cost: `cargo run --release -p tonka-core --example history -- --items 2500` generates 5,002 commits and reports median lookup times. It checks the results without imposing a timing threshold.
 - Measured with the benchmark, release build on Windows 11, warm cache: 10k files, show 113 ms and lint --changed 243 ms; 100k files, show 663 ms and lint --changed 865 ms (about 1.0 s on slower runs). The benchmark allows 1.5x on Windows for Defender and filesystem overhead. CI runs the same benchmark on Ubuntu with the table's numbers. `git diff` dominates the 100k lint path, so measure before adding work there.
 
 ```text

@@ -6,8 +6,8 @@ tonka tracks work in three places: TODO(<id>) comments in the code, one file
 per open item in TONKA/, and "Work: <id>" trailers in commits.
 An id is an area, a dash and 4 characters, like auth-7f3k.
 
-tonka show <id>              title, description, anchors (file:line), commits
-tonka why <file:line>        item behind a line, from git blame and Work: trailers
+tonka show <id> [--limit N]  title, description, anchors (file:line), commits
+tonka why <file:line>        items linked to the commit; --explain checks line anchors
 tonka ls [--area A]          open items: id, anchor count, title, owners
 tonka ls --done              closed items: id, closing commit, title, owners
 tonka init                   create TONKA/ and add the work-tracking line to AGENTS.md

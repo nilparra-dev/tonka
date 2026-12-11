@@ -47,3 +47,4 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo run --release --quiet -p tonka-core --example perf -- --files 10000
       - run: cargo run --release --quiet -p tonka-core --example perf -- --files 100000
+      - run: cargo run --release --quiet -p tonka-core --example history -- --items 2500

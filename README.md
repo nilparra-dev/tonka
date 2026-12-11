@@ -66,6 +66,8 @@ $ tonka why src/auth/webauthn.ts:42
 auth-7f3k  Passkey login  (done)  4a1b2c3 Validate WebAuthn challenge
 ```
 
+Run `tonka why src/auth/webauthn.ts:42 --explain` to see why each item appears. `anchor` means the line names the item directly. `commit-only` means only the commit's `Work:` trailer names it. `anchor+trailer` means both do.
+
 The `commit-msg` hook adds the trailer from a branch named `<id>-topic`:
 
 ```text
@@ -87,6 +89,8 @@ Paste both lines into the final squash commit message, separated from the body b
 ### For coding agents
 
 `tonka init` adds the work-tracking section to `AGENTS.md`, so the project announces that it uses tonka. `tonka help agents` prints a short guide. If the global `tonka` skill is installed, the agent loads the full workflow when it sees a `TONKA/` directory.
+
+For long results, `tonka ls --limit 10` prints the first ten items after filtering. `tonka show <id> --limit 3` prints up to three anchors and three commits, newest commit first. Use `--limit 0` for counts. With `--json`, `totals` gives the counts before the limit. The limit controls output only. Use `--all-history` with `show` to look beyond the latest 5,000 commits.
 
 Scripts can pass `--json` and read one document from stdout. Each lint problem includes `id` when Tonka can identify the item, otherwise `null`. Exit code 1 means lint found problems. Exit code 2 means the command failed. Read `error.code` and `error.message` for the reason.
 

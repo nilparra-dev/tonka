@@ -8,13 +8,14 @@ use std::path::{Path, PathBuf};
 
 use tempfile::NamedTempFile;
 
-use crate::git::Git;
+use crate::git::{Git, ShellGit};
 use crate::history::ItemsHistory;
 use crate::id::{self, Id};
 use crate::items::{
     FILE_NAME, Header, InvalidFile, Item, Items, README_CONTENT, README_NAME, StoredItem,
     parse_header, parse_item_file,
 };
+use crate::lint;
 use crate::scan::{self, Anchor, Scan};
 use crate::{Error, Result};
 
@@ -40,7 +41,7 @@ pub struct Init {
     pub agents_changed: bool,
 }
 
-/// The result of `Workspace::close_item`.
+/// The result of `Workspace::close_item` and `Workspace::discard_item`.
 #[derive(Clone, Debug)]
 pub enum Closed {
     /// The item's file was deleted.
@@ -50,6 +51,9 @@ pub enum Closed {
     /// Nothing changed because the scan could not read some files. Closing
     /// without seeing every anchor could lose work.
     Warnings(Vec<String>),
+    /// Nothing changed because HEAD does not record the item's current text.
+    /// `modified` is true when HEAD has a different copy of the file.
+    Uncommitted { modified: bool },
 }
 
 #[derive(Clone, Debug)]
@@ -268,16 +272,29 @@ impl Workspace {
         )))
     }
 
-    /// Deletes an open item's file. Refuses while anchors still point to it
-    /// and when the scan could not read every file, so nothing is closed with
-    /// work left in the code.
+    /// Deletes an open item's file. Refuses while anchors still point to it,
+    /// when the scan could not read every file, and when HEAD does not record
+    /// the item's current text. The last guard keeps a title or description
+    /// that was never committed from disappearing with the file.
     pub fn close_item(&self, id: &Id) -> Result<Closed> {
+        self.close_item_with(&ShellGit::new(self.root()), id, false)
+    }
+
+    /// Closes an item even when HEAD does not record its current title or
+    /// description. Live anchors, a file whose name disagrees with its ID,
+    /// duplicate files and scan warnings still refuse: this only gives up
+    /// item text that git cannot restore.
+    pub fn discard_item(&self, id: &Id) -> Result<Closed> {
+        self.close_item_with(&ShellGit::new(self.root()), id, true)
+    }
+
+    fn close_item_with(&self, git: &dyn Git, id: &Id, discard: bool) -> Result<Closed> {
         let items = self
             .writable_items()?
             .ok_or_else(|| Error::invalid(format!("{id} is not open in {FILE_NAME}")))?;
-        let stored = items
-            .get_stored(id)
-            .ok_or_else(|| Error::invalid(format!("{id} is not open in {FILE_NAME}")))?;
+        let Some(stored) = items.get_stored(id) else {
+            return Err(missing_item(&items, id));
+        };
         let duplicates = items
             .stored()
             .filter(|stored| &stored.item.id == id)
@@ -289,7 +306,15 @@ impl Workspace {
         }
         let file = stored.file.clone();
         let item = stored.item.clone();
+        if file != id.as_str() {
+            return Err(Error::invalid(format!(
+                "{id} is stored in {FILE_NAME}/{file}, but an item's file name must be its ID; \
+                 rename it before closing"
+            )));
+        }
 
+        // Anchors and scan warnings come first: they explain what still ties
+        // the item to the code, even when its file also has unsaved text.
         let scan = self.scan();
         if !scan.warnings.is_empty() {
             return Ok(Closed::Warnings(scan.warnings));
@@ -303,7 +328,40 @@ impl Workspace {
             return Ok(Closed::AnchorsLeft(anchors));
         }
 
-        let path = self.items_path().join(file);
+        // A malformed anchor whose only plausible open item is this one is
+        // almost certainly meant for it. Closing would leave the code
+        // pointing nowhere, so even `--discard` cannot bypass this.
+        if let Some(typo) = scan
+            .malformed
+            .iter()
+            .find(|anchor| lint::suspected_typo(anchor, &items) == Some(id))
+        {
+            return Err(Error::invalid(format!(
+                "cannot close {id}: {}:{}:{} has {}({}), which looks like a typo of {id}; \
+                 write {}({id}) before closing",
+                typo.path, typo.line, typo.column, typo.kind, typo.id, typo.kind
+            )));
+        }
+
+        if !discard {
+            match git.show_file("HEAD", &format!("{FILE_NAME}/{file}"))? {
+                None => return Ok(Closed::Uncommitted { modified: false }),
+                Some(committed) if parse_item_file(&committed).as_ref() != Ok(&item) => {
+                    return Ok(Closed::Uncommitted { modified: true });
+                }
+                Some(_) => {}
+            }
+        }
+
+        // A scan can take seconds. Don't discard an edit made during the scan,
+        // even if the caller agreed to discard the original text.
+        let path = self.item_path(id);
+        let current = fs::read_to_string(&path).map_err(|err| Error::io(&path, err))?;
+        if parse_item_file(&current).as_ref() != Ok(&item) {
+            return Err(Error::invalid(format!(
+                "{FILE_NAME}/{id} changed during the scan, review the file and retry"
+            )));
+        }
         fs::remove_file(&path).map_err(|err| Error::io(&path, err))?;
         Ok(Closed::Closed(item))
     }
@@ -386,6 +444,24 @@ impl Workspace {
             Err(err) => Err(err.error),
         }
     }
+}
+
+/// The error for an ID that is not in any stored item. When `TONKA/<id>` is a
+/// real file, say whether it holds another ID or does not parse, so the fix is
+/// obvious instead of "not open".
+fn missing_item(items: &Items, id: &Id) -> Error {
+    if let Some(stored) = items.stored().find(|stored| stored.file == id.as_str()) {
+        return Error::invalid(format!(
+            "{FILE_NAME}/{} contains {}, not {id}; fix the item ID or rename the file before closing",
+            stored.file, stored.item.id
+        ));
+    }
+    if let Some((_, reason)) = items.invalid_files().find(|(file, _)| *file == id.as_str()) {
+        return Error::invalid(format!(
+            "{FILE_NAME}/{id} is not a valid item file: {reason}. Run tonka lint and fix it first"
+        ));
+    }
+    Error::invalid(format!("{id} is not open in {FILE_NAME}"))
 }
 
 /// `NamedTempFile` creates 0600 files on Unix. Item files are read by people

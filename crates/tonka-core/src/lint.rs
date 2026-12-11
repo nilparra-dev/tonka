@@ -6,7 +6,7 @@ use crate::changes::ChangedLines;
 use crate::git::Commit;
 use crate::id::Id;
 use crate::items::{FILE_NAME, HEADER, Header, Items, README_NAME, VERSION};
-use crate::scan::Anchor;
+use crate::scan::{Anchor, MalformedAnchor};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Problem {
@@ -31,6 +31,7 @@ pub mod rule {
     pub const ITEM_PATH: &str = "item-path";
     pub const DUPLICATE_ID: &str = "duplicate-id";
     pub const UNKNOWN_ANCHOR: &str = "unknown-anchor";
+    pub const MALFORMED_ANCHOR: &str = "malformed-anchor";
     pub const UNKNOWN_TRAILER: &str = "unknown-trailer";
     pub const SCAN_WARNING: &str = "scan-warning";
 }
@@ -123,6 +124,49 @@ pub fn lint(items: Option<&Items>, anchors: &[Anchor]) -> Vec<Problem> {
     problems
 }
 
+/// Reports anchor-shaped IDs that look like a typo of an open item. The scan
+/// already keeps only IDs with one character outside the alphabet; here the
+/// area must match and exactly one open item must differ in that character.
+/// Unrelated IDs and ambiguous matches stay quiet.
+pub fn malformed_anchors(items: Option<&Items>, scan: &crate::scan::Scan) -> Vec<Problem> {
+    let Some(items) = items else {
+        return Vec::new();
+    };
+    scan.malformed
+        .iter()
+        .filter_map(|anchor| {
+            let candidate = suspected_typo(anchor, items)?;
+            Some(Problem {
+                path: anchor.path.clone(),
+                line: anchor.line,
+                column: anchor.column,
+                rule: rule::MALFORMED_ANCHOR,
+                id: Some(candidate.clone()),
+                message: format!(
+                    "malformed anchor {}({}); did you mean {candidate}? write {}({candidate})",
+                    anchor.kind, anchor.id, anchor.kind
+                ),
+            })
+        })
+        .collect()
+}
+
+/// The only open item a malformed anchor could be a typo of: same area and a
+/// four-character ASCII alphanumeric suffix that differs exactly where the
+/// anchor has its one disallowed character. `None` when no open item matches
+/// or when more than one does, because an ambiguous guess is not evidence.
+pub(crate) fn suspected_typo<'a>(anchor: &MalformedAnchor, items: &'a Items) -> Option<&'a Id> {
+    let pos = crate::scan::typo_position(&anchor.id)?;
+    let mut matches = items.items().map(|(_, item)| &item.id).filter(|id| {
+        let text = id.as_str();
+        text.len() == anchor.id.len()
+            && text.starts_with(&anchor.id[..pos])
+            && text.ends_with(&anchor.id[pos + 1..])
+    });
+    let candidate = matches.next()?;
+    matches.all(|id| id == candidate).then_some(candidate)
+}
+
 /// Reports `Work:` trailers whose value is not an ID that ever existed.
 /// `known` holds every open ID and every ID found in the items directory
 /// history. Problems keep the order of `commits`.
@@ -159,6 +203,19 @@ pub fn only_changed(
     base_open: &HashSet<Id>,
     current_open: &HashSet<Id>,
 ) -> Vec<Problem> {
+    only_changed_with_touched_items(problems, changed, base_open, current_open, &HashSet::new())
+}
+
+/// Like `only_changed`, but also keeps a duplicate-ID problem reported on an
+/// unchanged file when the touched file is the one that now holds the ID.
+/// `touched_items` holds the current IDs of the touched item files.
+pub fn only_changed_with_touched_items(
+    problems: Vec<Problem>,
+    changed: &ChangedLines,
+    base_open: &HashSet<Id>,
+    current_open: &HashSet<Id>,
+    touched_items: &HashSet<Id>,
+) -> Vec<Problem> {
     problems
         .into_iter()
         .filter(|problem| {
@@ -170,6 +227,11 @@ pub fn only_changed(
                         .id
                         .as_ref()
                         .is_some_and(|id| base_open.contains(id) && !current_open.contains(id)))
+                || (problem.rule == rule::DUPLICATE_ID
+                    && problem
+                        .id
+                        .as_ref()
+                        .is_some_and(|id| touched_items.contains(id)))
         })
         .collect()
 }
@@ -205,6 +267,25 @@ mod tests {
             kind: "TODO".into(),
             id: Id::parse(id).unwrap(),
             text: String::new(),
+        }
+    }
+
+    fn malformed(path: &str, line: u64, id: &str) -> MalformedAnchor {
+        MalformedAnchor {
+            path: path.into(),
+            line,
+            column: 4,
+            kind: "TODO".into(),
+            id: id.into(),
+            text: String::new(),
+        }
+    }
+
+    fn scan_with(malformed: Vec<MalformedAnchor>) -> crate::scan::Scan {
+        crate::scan::Scan {
+            anchors: Vec::new(),
+            malformed,
+            warnings: Vec::new(),
         }
     }
 
@@ -298,6 +379,56 @@ mod tests {
     }
 
     #[test]
+    fn keeps_a_duplicate_reported_on_the_unchanged_file() {
+        let items = Items::from_parts(
+            Header::Current,
+            vec![
+                StoredItem {
+                    file: "auth-7f3k".into(),
+                    item: parse_item_line("bill-2m9q  Signed out").unwrap(),
+                },
+                StoredItem {
+                    file: "bill-2m9q".into(),
+                    item: parse_item_line("bill-2m9q  PDF invoices").unwrap(),
+                },
+            ],
+            Vec::new(),
+        );
+        let problems = lint(Some(&items), &[]);
+        assert_eq!(
+            summary(&problems),
+            [
+                "TONKA/auth-7f3k:1:1 item-path file name \"auth-7f3k\" does not match id bill-2m9q",
+                "TONKA/bill-2m9q:1:1 duplicate-id duplicate id bill-2m9q (also in TONKA/auth-7f3k)",
+            ]
+        );
+
+        let diff = "+++ b/TONKA/auth-7f3k\n@@ -1 +1 @@\n";
+        let changed = ChangedLines::from_diff(diff, []);
+        let bill = id("bill-2m9q");
+        let current = HashSet::from([bill.clone()]);
+        assert_eq!(
+            summary(&only_changed_with_touched_items(
+                problems.clone(),
+                &changed,
+                &HashSet::new(),
+                &current,
+                &current,
+            )),
+            [
+                "TONKA/auth-7f3k:1:1 item-path file name \"auth-7f3k\" does not match id bill-2m9q",
+                "TONKA/bill-2m9q:1:1 duplicate-id duplicate id bill-2m9q (also in TONKA/auth-7f3k)",
+            ]
+        );
+        // Without the touched-file context, the unchanged counterpart's
+        // duplicate problem stays hidden.
+        assert_eq!(
+            only_changed(problems, &changed, &HashSet::new(), &current).len(),
+            1
+        );
+    }
+
+    #[test]
     fn keeps_deleted_readme_problem() {
         let items = items(Header::Missing, &["auth-7f3k  A"]);
         let problems = lint(Some(&items), &[]);
@@ -362,6 +493,79 @@ mod tests {
                 "src/a.ts:3:4 unknown-anchor anchor gone-1234 points to no open item in TONKA",
             ]
         );
+    }
+
+    #[test]
+    fn reports_a_typo_of_the_only_similar_open_item() {
+        let items = items(Header::Current, &["auth-7f3k  A", "bill-2m9q  B"]);
+        let scan = scan_with(vec![malformed("src/a.ts", 2, "auth-7f3i")]);
+        assert_eq!(
+            summary(&malformed_anchors(Some(&items), &scan)),
+            [concat!(
+                "src/a.ts:2:4 malformed-anchor malformed anchor TODO(auth-7f3i); \
+                 did you mean auth-7f3k? write TODO",
+                "(auth-7f3k)"
+            )]
+        );
+        let problem = &malformed_anchors(Some(&items), &scan)[0];
+        assert_eq!(problem.id, Some(id("auth-7f3k")));
+    }
+
+    #[test]
+    fn typo_must_be_unambiguous_and_in_the_same_area() {
+        let scan = scan_with(vec![
+            malformed("src/a.ts", 1, "auth-7f3i"),
+            malformed("src/b.ts", 2, "bill-7f3i"),
+            malformed("src/c.ts", 3, "auth-7f3iu"),
+            malformed("src/d.ts", 4, "auth-7f3x"),
+        ]);
+        // Two open IDs one character away from auth-7f3i: no guess.
+        let ambiguous = items(Header::Current, &["auth-7f3k  A", "auth-7f3j  B"]);
+        assert!(malformed_anchors(Some(&ambiguous), &scan).is_empty());
+
+        // bill-7f3i is nowhere near bill-2m9q, auth-7f3iu has two bad
+        // characters, and auth-7f3x is a valid ID, not a typo shape. The
+        // candidate must also be open: without items there is none.
+        let unrelated = items(
+            Header::Current,
+            &["bill-2m9q  B", "auth-7f3a  C", "auth-7f3b  D"],
+        );
+        assert!(malformed_anchors(Some(&unrelated), &scan).is_empty());
+        assert!(malformed_anchors(None, &scan).is_empty());
+    }
+
+    #[test]
+    fn duplicate_files_do_not_make_a_typo_ambiguous() {
+        let items = Items::from_parts(
+            Header::Current,
+            vec![
+                StoredItem {
+                    file: "auth-7f3k".into(),
+                    item: parse_item_line("auth-7f3k  A").unwrap(),
+                },
+                StoredItem {
+                    file: "other".into(),
+                    item: parse_item_line("auth-7f3k  A again").unwrap(),
+                },
+            ],
+            Vec::new(),
+        );
+        let scan = scan_with(vec![malformed("src/a.ts", 1, "auth-7f3i")]);
+        assert_eq!(malformed_anchors(Some(&items), &scan).len(), 1);
+    }
+
+    #[test]
+    fn typo_problems_follow_changed_lines() {
+        let items = items(Header::Current, &["auth-7f3k  A"]);
+        let scan = scan_with(vec![malformed("src/a.ts", 2, "auth-7f3i")]);
+        let problems = malformed_anchors(Some(&items), &scan);
+        let changed = ChangedLines::from_diff("+++ b/src/a.ts\n@@ -2 +2 @@\n", []);
+        assert_eq!(
+            only_changed(problems.clone(), &changed, &HashSet::new(), &HashSet::new()),
+            problems
+        );
+        let changed = ChangedLines::from_diff("+++ b/src/a.ts\n@@ -5 +5 @@\n", []);
+        assert!(only_changed(problems, &changed, &HashSet::new(), &HashSet::new()).is_empty());
     }
 
     #[test]

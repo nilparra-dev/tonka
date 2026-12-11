@@ -12,9 +12,11 @@ tonka ls [--area A]          open items: id, anchor count, title, owners
 tonka ls --done              closed items: id, closing commit, title, owners
 tonka init                   create TONKA/ and add the work-tracking line to AGENTS.md
 tonka new "title" [--area A] create an item and print its id
-tonka done <id>              close an item; fails while its TODO comments remain
+tonka done <id>              close a committed item once all anchors are gone
 tonka lint [--changed]       check anchors, TONKA/ and trailers; exit 1 on problems
 
-Plan a change by writing `TODO(<id>): <step>` comments where each change goes,
-and delete each one when its step is done. Commits on a branch named <id>-topic
-get the trailer from the hook (tonka hook install). Every command takes --json.
+Commit the item with its `TODO(<id>): <step>` comments. Remove each comment
+when its step is done. Commit the deletion after closing the item. On a branch
+named <id>-topic, tonka hook install adds the trailer to future commits.
+For a squash that drops the item file, include both lines from
+`tonka show <id> --trailers` in the final commit message.

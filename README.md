@@ -39,27 +39,31 @@ auth-7f3k open  Passkey login
 anchors 1
   src/auth/webauthn.ts:1  TODO validate challenge before saving
 commits 0
+
+$ git add TONKA/ AGENTS.md src/auth/webauthn.ts
+$ git commit -m "Plan passkey login" -m "Work: auth-7f3k"
 ```
 
 `tonka init` creates `TONKA/` and adds the work-tracking section to `AGENTS.md`, so agents know the project uses tonka.
 
-When the work is done, delete the TODO and close the item:
+Commit the item before closing it. Once you implement the change and remove the TODO, close the item and commit the deletion with the implementation:
 
 ```text
 $ tonka done auth-7f3k
 auth-7f3k done
+$ git add -u TONKA/auth-7f3k src/auth/webauthn.ts
+$ git commit -m "Validate WebAuthn challenge" -m "Work: auth-7f3k"
 ```
 
-`tonka done` refuses while a `TODO(<id>)` still points to the item. That is the point: the code and the item file cannot disagree silently.
+`tonka done` refuses while anchors remain or the item has uncommitted changes. If you mean to throw away the uncommitted item text, use `tonka done <id> --discard`. Git cannot recover a task that was never committed.
 
 ### Why was this line written?
 
-Commit trailers plus `git blame` answer it:
+`tonka why` shows the items linked to the commit that last changed a line. If that commit covered several tasks, the links alone cannot tell you which one motivated the line.
 
 ```text
-$ git commit -m "validate webauthn challenge" -m "Work: auth-7f3k"
 $ tonka why src/auth/webauthn.ts:42
-auth-7f3k  Passkey login  (done)  4a1b2c3 validate webauthn challenge
+auth-7f3k  Passkey login  (done)  4a1b2c3 Validate WebAuthn challenge
 ```
 
 The `commit-msg` hook adds the trailer from a branch named `<id>-topic`:
@@ -84,6 +88,8 @@ Paste both lines into the final squash commit message, separated from the body b
 
 `tonka init` adds the work-tracking section to `AGENTS.md`, so the project announces that it uses tonka. `tonka help agents` prints a short guide. If the global `tonka` skill is installed, the agent loads the full workflow when it sees a `TONKA/` directory.
 
+Scripts can pass `--json` and read one document from stdout. Each lint problem includes `id` when Tonka can identify the item, otherwise `null`. Exit code 1 means lint found problems. Exit code 2 means the command failed. Read `error.code` and `error.message` for the reason.
+
 ## The `TONKA/` directory
 
 ```text
@@ -105,7 +111,11 @@ tonka lint --changed        # only lines and commits that differ from the defaul
 tonka lint --format github  # GitHub Actions annotations
 ```
 
-The scanner finds `TODO(id)`, `FIXME(id)` and `HACK(id)` in any text file, respects `.gitignore` and `.ignore`, and skips `TONKA/`.
+The scanner finds `TODO(id)`, `FIXME(id)` and `HACK(id)` in any text file, respects `.gitignore` and `.ignore`, and skips `TONKA/`. Both lint modes use the same exclusions. If you change a one-line item file, `--changed` checks the whole file and reports any anchors it leaves behind.
+
+If `auth-7f3k` is open, `TODO(auth-7f3i)` may be a typo. Tonka suggests the correction and blocks `done` when exactly one open ID matches after replacing the invalid character. It ignores plain TODOs and ambiguous matches.
+
+Use `fetch-depth: 0` with `actions/checkout` in CI. In a shallow clone, a missing item may be in the history Git omitted. Run `git fetch --unshallow` before relying on closed items or checking old trailers.
 
 ## Status
 

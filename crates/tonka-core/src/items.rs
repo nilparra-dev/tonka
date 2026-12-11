@@ -23,7 +23,8 @@ pub const HEADER: &str = "# tonka 2";
 pub const README_CONTENT: &str = "\
 # tonka 2
 
-One file per open item, named by its id. Delete a file to close its item.
+One file per open item, named by its ID. Commit the item before closing it.
+Remove its anchors, run `tonka done <id>`, then commit the deletion.
 ";
 
 const HEADER_PREFIX: &str = "# tonka ";

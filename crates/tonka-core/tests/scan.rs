@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::Path;
 
-use tonka_core::scan::scan;
+use tonka_core::scan::{scan, scan_paths};
 
 fn write(root: &Path, relative: &str, bytes: &[u8]) {
     let path = root.join(relative);
@@ -17,6 +17,21 @@ fn found(root: &Path) -> Vec<String> {
     assert!(result.warnings.is_empty(), "{:?}", result.warnings);
     result
         .anchors
+        .iter()
+        .map(|a| {
+            format!(
+                "{}:{}:{} {} {} {}",
+                a.path, a.line, a.column, a.kind, a.id, a.text
+            )
+        })
+        .collect()
+}
+
+fn malformed(root: &Path) -> Vec<String> {
+    let result = scan(root);
+    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    result
+        .malformed
         .iter()
         .map(|a| {
             format!(
@@ -113,6 +128,58 @@ fn skips_ignored_binary_and_items_files() {
     );
     write(root, ".git/notes", b"TODO(git-1234)\n");
     assert_eq!(found(root), Vec::<String>::new());
+}
+
+#[test]
+fn targeted_scan_reads_only_requested_files_and_respects_parent_ignores() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "src/.ignore", b"generated/\n");
+    write(root, "src/generated/a.rs", b"// TODO(gen-0000)\n");
+    write(root, "src/a.rs", b"// TODO(src-1111)\n");
+    write(root, "src/b.rs", b"// TODO(src-2222)\n");
+    write(root, "other/c.rs", b"// TODO(src-3333)\n");
+    let result = scan_paths(root, &["src/a.rs".into(), "src/generated/a.rs".into()]);
+    assert!(result.warnings.is_empty());
+    assert_eq!(result.anchors.len(), 1);
+    assert_eq!(result.anchors[0].path, "src/a.rs");
+}
+
+#[test]
+fn separates_anchor_shaped_ids_with_one_bad_suffix_character() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        "src/a.ts",
+        b"// TODO(auth-7f3i): typo\n\
+          // FIXME(auth-7f3l) strict\n\
+          // HACK(auth-7f3U): uppercase\n\
+          // TODO(auth-7f3k): valid\n",
+    );
+    assert_eq!(found(root), ["src/a.ts:4:4 TODO auth-7f3k valid"]);
+    assert_eq!(
+        malformed(root),
+        [
+            "src/a.ts:1:4 TODO auth-7f3i typo",
+            "src/a.ts:2:4 FIXME auth-7f3l strict",
+            "src/a.ts:3:4 HACK auth-7f3U uppercase",
+        ]
+    );
+}
+
+#[test]
+fn malformed_anchor_scan_ignores_ambiguous_shapes() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "a.txt",
+        b"TODO(auth-7f3ii) TODO(auth-7f3i_) TODO(auth-7f3i5) TODO(Auth-7f3i) \
+          TODO(auth_7f3i) TODO (auth-7f3i) xTODO(auth-7f3i) todo(auth-7f3i) \
+          TODO(auth-12345) TODO(auth-123) TODO(label)\n",
+    );
+    assert_eq!(found(dir.path()), Vec::<String>::new());
+    assert_eq!(malformed(dir.path()), Vec::<String>::new());
 }
 
 #[test]

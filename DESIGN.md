@@ -127,7 +127,7 @@ It stores nothing and keeps working long after the TODOs are gone.
 
 1. `tonka new "Passkey login"` creates an ID and a one-line file. Nothing else.
 2. The plan is written in the code. You or the agent leave a skeleton of `TODO(auth-7f3k)` comments where each change goes. The plan has exact locations and is reviewed as a normal diff.
-3. Progress is the number of anchors left. `tonka done auth-7f3k` refuses to close the item while live TODOs still point to it.
+3. Commit the item so git can recover it. Remove each anchor when you implement that step. `tonka done auth-7f3k` refuses to close the item while live anchors still point to it. Commit the deletion to record the closure.
 4. If a feature needs real design work, it goes in the PR description or an ADR.
 
 ### 4. The items directory
@@ -205,7 +205,7 @@ See [ADR-0003](docs/adr/0003-id-format.md).
 | `tonka show <id>` | Description, anchors and commits for one item |
 | `tonka why <file:line>` | Follows `git blame` and the `Work:` trailer back to the item behind a line |
 | `tonka adopt [path] [--write]` | Gives IDs to plain TODOs. Dry run unless `--write` is passed. Planned |
-| `tonka done <id>` | Deletes the item's file. Fails if anchors remain |
+| `tonka done <id> [--discard]` | Deletes the item's file. `--discard` allows loss of uncommitted item text. Anchors still block closure |
 | `tonka lint [--changed] [--format github]` | Checks anchors, item files and trailers. For CI and pre-commit |
 | `tonka hook install` | Installs the `commit-msg` hook that adds trailers from the branch name |
 | `tonka help agents` | Short usage guide written for coding agents |
@@ -216,12 +216,14 @@ See [ADR-0003](docs/adr/0003-id-format.md).
 - Duplicate IDs, and item files whose name doesn't match the ID inside.
 - Files in `TONKA/` that don't parse, or a missing or unknown version header.
 - `Work:` trailers that point to an ID that never existed (with `--changed`, only in the commits being checked).
-- Plain TODOs without an ID, off by default and enabled per repo.
+- A likely typo in an anchor if a single invalid suffix character has one unambiguous match among open items. Plain TODOs are ignored.
 - Files the scanner could not read. A scan warning is a problem, never a silent pass.
 
-`--changed` only checks lines and commits that differ from the merge base with the default branch. It reads only the changed files unless an item disappeared, in which case it scans for anchors that just became orphaned. A monorepo with thousands of old TODOs can adopt `tonka` without fixing them all first.
+`--changed` checks source lines and commits that differ from the merge base with the default branch. It checks each touched item file in full, even if the diff only removes lines. If an item disappears or becomes invalid, it scans for anchors that just became orphaned. A monorepo with thousands of old TODOs can adopt `tonka` without fixing them all first.
 
 Output is `file:line:col: message`, which editors and most CI systems pick up without a plugin. `--format github` prints GitHub Actions annotations.
+
+When a shallow clone lacks the history to verify a `Work:` trailer, lint exits with 2 and reports which IDs it could not verify. Other problems still appear in the same run. Fetch the complete history with `git fetch --unshallow` or `fetch-depth: 0` in CI.
 
 ### `tonka adopt`
 
@@ -251,7 +253,7 @@ It rewrites other people's code, so it is careful by default.
 | `tonka show <id>` | under 300 ms | under 2 s |
 | `tonka lint --changed` | under 300 ms | under 1 s |
 
-- `tonka show` limits how far back it reads `git log` by default. `--all-history` reads everything.
+- `tonka show` reads trailers from the latest 5,000 commits by default. `--all-history` removes that limit. The lookup for an individual closed item follows its file path back through all available history.
 - `tonka lint --changed` scans only the changed files unless an item disappeared, in which case it scans for anchors that just became orphaned.
 - A benchmark in CI runs against a generated repo of each size. A cache gets designed only when this budget breaks.
 - Measured with the benchmark, release build on Windows 11, warm cache: 10k files, show 113 ms and lint --changed 243 ms; 100k files, show 663 ms and lint --changed 865 ms (about 1.0 s on slower runs). The benchmark allows 1.5x on Windows for Defender and filesystem overhead. CI runs the same benchmark on Ubuntu with the table's numbers. `git diff` dominates the 100k lint path, so measure before adding work there.
@@ -323,7 +325,6 @@ Before any LSP, document the regex for TODO Tree and similar extensions so ancho
 ## Open questions
 
 - Name of the npm wrapper package, since `tonka` is taken there. Check Scoop and winget too before the first release.
-- How far back `tonka show` reads history by default.
 - Whether to ship `tonka migrate` for the old single-file format, or leave migration as a manual step. The current build refuses a `TONKA` file with a clear message.
 
 ## To verify before relying on it

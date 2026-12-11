@@ -15,7 +15,7 @@ Release binaries and package managers are planned. The binary is `tonka`, the cr
 ## Use
 
 ```text
-$ cd mi-proyecto
+$ cd my-project
 $ tonka init
 ready TONKA/
 updated AGENTS.md
@@ -84,13 +84,23 @@ Work: auth-7f3k
 Work-Closed: auth-7f3k  Passkey login
 ```
 
-Paste both lines into the final squash commit message, separated from the body by a blank line. Repeat for each item that would disappear. A regular merge keeps the original commits and needs no extra trailer. Tonka cannot reconstruct text that never reached the final history.
+Paste both lines as the last paragraph of the final squash commit message, one per line and separated from the body by a blank line. Repeat for each item that would disappear. A regular merge keeps the original commits and needs no extra trailer. Tonka cannot reconstruct text that never reached the final history.
 
 ### For coding agents
 
-`tonka init` adds the work-tracking section to `AGENTS.md`, so the project announces that it uses tonka. `tonka help agents` prints a short guide. If the global `tonka` skill is installed, the agent loads the full workflow when it sees a `TONKA/` directory.
+`tonka init` adds the work-tracking section to `AGENTS.md`, so the project announces that it uses tonka. `tonka help agents` prints a short guide. The `tonka` skill in [skills/tonka](skills/tonka/SKILL.md) has the full workflow, and OpenCode can load it when the repository has a `TONKA/` directory. Install it once per machine by copying `skills/tonka/` into OpenCode's global skills directory:
 
-For long results, `tonka ls --limit 10` prints the first ten items after filtering. `tonka show <id> --limit 3` prints up to three anchors and three commits, newest commit first. Use `--limit 0` for counts. With `--json`, `totals` gives the counts before the limit. The limit controls output only. Use `--all-history` with `show` to look beyond the latest 5,000 commits.
+```text
+# macOS and Linux
+mkdir -p ~/.config/opencode/skills
+cp -r skills/tonka ~/.config/opencode/skills/
+
+# Windows PowerShell
+New-Item -ItemType Directory -Force "$env:USERPROFILE\.config\opencode\skills" | Out-Null
+Copy-Item -Recurse skills\tonka "$env:USERPROFILE\.config\opencode\skills\"
+```
+
+For long results, `tonka ls --limit 10` prints the first ten items after filtering. `tonka show <id> --limit 3` prints up to three anchors and three commits, newest commit first. Use `--limit 0` for counts. With `--json` and a limit, `totals` gives the counts before the limit. The limit controls output only. Use `--all-history` with `show` to look beyond the latest 5,000 commits.
 
 Scripts can pass `--json` and read one document from stdout. Each lint problem includes `id` when Tonka can identify the item, otherwise `null`. Exit code 1 means lint found problems. Exit code 2 means the command failed. Read `error.code` and `error.message` for the reason.
 
@@ -123,7 +133,7 @@ Use `fetch-depth: 0` with `actions/checkout` in CI. In a shallow clone, a missin
 
 ## Status
 
-Early, and used on its own repository. `tonka why` and `tonka init` are in place. `tonka adopt`, release binaries and package managers are next. See [DESIGN.md](DESIGN.md) and [docs/adr](docs/adr/).
+Early, and used on its own repository. `tonka why`, `tonka init` and the agent skill are in place. `tonka adopt`, release binaries and package managers are next. See [DESIGN.md](DESIGN.md) and [docs/adr](docs/adr/).
 
 ## License
 

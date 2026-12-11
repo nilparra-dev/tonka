@@ -181,7 +181,9 @@ Work: auth-7f3k
 - A `commit-msg` hook adds the trailer from the branch name. A branch called `auth-7f3k-passkeys` gets `Work: auth-7f3k` without anyone typing it. Trailers only get used if they cost nothing, so this hook ships with the first version that reads them. `tonka hook install` sets it up.
 - A commit can carry more than one `Work:` trailer.
 
-See [ADR-0005](docs/adr/0005-commit-trailer.md).
+An ordinary merge keeps the commits that created and closed an item. Git's default path simplification can hide both commits if the merged tree matches the first parent. Tonka uses `git log --full-history` for item paths. If a squash would drop the whole lifetime of an item, `tonka show <id> --trailers` exports its final line for the squash message.
+
+See [ADR-0005](docs/adr/0005-commit-trailer.md) and [ADR-0009](docs/adr/0009-squash-closures.md).
 
 ### IDs
 

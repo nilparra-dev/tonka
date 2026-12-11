@@ -52,6 +52,17 @@ impl Repo {
         repo
     }
 
+    /// `--no-local` makes Git honor the depth for a local source.
+    pub fn shallow_clone(&self, extra: &[&str]) -> Repo {
+        let clone = Repo::plain();
+        let dest = clone.path();
+        let mut args = vec!["clone", "-q", "--no-local", "--depth", "1"];
+        args.extend_from_slice(extra);
+        args.extend([".", dest.to_str().unwrap()]);
+        self.git(&args);
+        clone
+    }
+
     pub fn path(&self) -> PathBuf {
         self.dir.path().join("repo")
     }

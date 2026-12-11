@@ -19,6 +19,19 @@ pub struct Commit {
     pub work: Vec<String>,
 }
 
+/// A commit with final `Work-Closed` trailers, used when a whole item
+/// lifetime was squashed into one commit and its file never appeared in the
+/// history reachable from `HEAD`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClosedCommit {
+    pub hash: String,
+    pub subject: String,
+    /// Values of every `Work:` trailer, in order.
+    pub work: Vec<String>,
+    /// Values of every `Work-Closed:` trailer, in order.
+    pub closed: Vec<String>,
+}
+
 /// One file's change in one commit: the lines it removed and added.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FileChange {
@@ -31,6 +44,13 @@ pub struct FileChange {
 }
 
 pub trait Git {
+    /// True if the repository is a shallow clone, so items closed before the
+    /// shallow boundary are missing from its history. Defaults to false for
+    /// implementations that have no such concept.
+    fn is_shallow(&self) -> Result<bool> {
+        Ok(false)
+    }
+
     /// The top of the working tree, or `None` outside a repository.
     fn toplevel(&self) -> Result<Option<PathBuf>>;
 
@@ -88,6 +108,13 @@ pub trait Git {
 
     /// The commit with this hash, with its `Work:` trailers.
     fn commit(&self, hash: &str) -> Result<Option<Commit>>;
+
+    /// Commits reachable from `HEAD` with at least one final `Work-Closed`
+    /// trailer, newest first. `id` narrows the git query to commits whose
+    /// message mentions it; the caller still validates the trailer values.
+    fn closed_trailers(&self, _id: Option<&str>) -> Result<Vec<ClosedCommit>> {
+        Ok(Vec::new())
+    }
 }
 
 /// Runs the `git` binary. A missing binary counts as "no repository".
@@ -154,7 +181,16 @@ impl ShellGit {
 /// Fields are split by 0x1f, records by 0x1e, trailer values by 0x1d.
 const LOG_FORMAT: &str = "--format=%x1e%h%x1f%s%x1f%(trailers:key=Work,valueonly,separator=%x1d)";
 
+/// Same framing, but with the `Work-Closed` values after the `Work` ones.
+const CLOSED_FORMAT: &str = "--format=%x1e%h%x1f%s%x1f%(trailers:key=Work,valueonly,separator=%x1d)%x1f%(trailers:key=Work-Closed,valueonly,separator=%x1d)";
+
 impl Git for ShellGit {
+    fn is_shallow(&self) -> Result<bool> {
+        Ok(self
+            .stdout_if_ok(&["rev-parse", "--is-shallow-repository"])?
+            .is_some_and(|out| out.trim() == "true"))
+    }
+
     fn toplevel(&self) -> Result<Option<PathBuf>> {
         Ok(self
             .stdout_if_ok(&["rev-parse", "--show-toplevel"])?
@@ -178,8 +214,13 @@ impl Git for ShellGit {
             return Ok(Vec::new());
         }
         let max = max_count.map(|n| format!("--max-count={n}"));
+        // Without --full-history, git's path simplification follows only one
+        // parent of a merge when the path is TREESAME to it. An item created
+        // and closed on a branch merged with --no-ff then looks like it never
+        // existed, because it is absent from both the merge and main.
         let mut args = vec![
             "log",
+            "--full-history",
             "--format=%x1e%h%x1f%s",
             "--patch",
             "--unified=0",
@@ -205,11 +246,17 @@ impl Git for ShellGit {
         if !self.has_head()? {
             return Ok(false);
         }
-        let Some(out) =
-            self.stdout_if_ok(&["log", "--max-count=1", "--format=%H", "HEAD", "--", path])?
-        else {
-            return Ok(false);
-        };
+        // --full-history keeps a path that only exists on a merged branch;
+        // see file_history.
+        let out = self.stdout_or_error(&[
+            "log",
+            "--full-history",
+            "--max-count=1",
+            "--format=%H",
+            "HEAD",
+            "--",
+            path,
+        ])?;
         Ok(!out.trim().is_empty())
     }
 
@@ -324,6 +371,28 @@ impl Git for ShellGit {
         };
         Ok(parse_log(&out).into_iter().next())
     }
+
+    fn closed_trailers(&self, id: Option<&str>) -> Result<Vec<ClosedCommit>> {
+        if !self.has_head()? {
+            return Ok(Vec::new());
+        }
+        // Git accepts varying case and spacing around the trailer separator.
+        // A narrower grep would make `show` miss items listed by `ls --done`.
+        let grep = format!(
+            "--grep=^Work-Closed[[:blank:]]*:[[:blank:]]*{}",
+            regex::escape(id.unwrap_or_default())
+        );
+        let args = [
+            "log",
+            CLOSED_FORMAT,
+            "--extended-regexp",
+            "--regexp-ignore-case",
+            grep.as_str(),
+            "HEAD",
+            "--",
+        ];
+        Ok(parse_closed_log(&self.stdout_or_error(&args)?))
+    }
 }
 
 fn parse_log(out: &str) -> Vec<Commit> {
@@ -335,20 +404,45 @@ fn parse_log(out: &str) -> Vec<Commit> {
                 return None;
             }
             let subject = fields.next().unwrap_or("").to_owned();
-            let work = fields
-                .next()
-                .unwrap_or("")
-                .split('\x1d')
-                .map(str::trim)
-                .filter(|w| !w.is_empty())
-                .map(str::to_owned)
-                .collect();
+            let work = split_values(fields.next().unwrap_or(""));
             Some(Commit {
                 hash: hash.to_owned(),
                 subject,
                 work,
             })
         })
+        .collect()
+}
+
+fn parse_closed_log(out: &str) -> Vec<ClosedCommit> {
+    out.split('\x1e')
+        .filter_map(|record| {
+            let mut fields = record.trim_end_matches(['\n', '\r']).split('\x1f');
+            let hash = fields.next()?.trim();
+            if hash.is_empty() {
+                return None;
+            }
+            let subject = fields.next().unwrap_or("").to_owned();
+            let work = split_values(fields.next().unwrap_or(""));
+            let closed = split_values(fields.next().unwrap_or(""));
+            // --grep also selects commits that mention the trailer in prose.
+            // Their formatted trailer field is empty, so drop them here.
+            (!closed.is_empty()).then(|| ClosedCommit {
+                hash: hash.to_owned(),
+                subject,
+                work,
+                closed,
+            })
+        })
+        .collect()
+}
+
+fn split_values(field: &str) -> Vec<String> {
+    field
+        .split('\x1d')
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
         .collect()
 }
 
@@ -437,6 +531,25 @@ mod tests {
             ]
         );
         assert!(parse_log("").is_empty());
+    }
+
+    #[test]
+    fn parses_closed_trailer_records() {
+        let out = "\x1ea1b2c3d\x1fsquash passkey\x1fauth-7f3k\x1fauth-7f3k  Passkey login\x1dbill-2m9q  PDF invoices\n\
+                   \x1e9f8e7d6\x1fprose only\x1fbill-2m9q\x1f\n";
+        assert_eq!(
+            parse_closed_log(out),
+            [ClosedCommit {
+                hash: "a1b2c3d".into(),
+                subject: "squash passkey".into(),
+                work: vec!["auth-7f3k".into()],
+                closed: vec![
+                    "auth-7f3k  Passkey login".into(),
+                    "bill-2m9q  PDF invoices".into()
+                ],
+            }]
+        );
+        assert!(parse_closed_log("").is_empty());
     }
 
     #[test]

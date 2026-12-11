@@ -236,6 +236,15 @@ pub fn why(report: &tonka_core::why::Report, as_json: bool) -> String {
     out
 }
 
+pub fn closure_trailers(item: &Item, as_json: bool) -> String {
+    let work = format!("Work: {}", item.id);
+    let closed = format!("Work-Closed: {item}");
+    if as_json {
+        return to_line(json!({ "schema": SCHEMA, "trailers": [work, closed] }));
+    }
+    format!("{work}\n{closed}\n")
+}
+
 pub fn done(item: &Item, as_json: bool) -> String {
     if as_json {
         return to_line(json!({ "schema": SCHEMA, "id": item.id.as_str(), "status": "done" }));

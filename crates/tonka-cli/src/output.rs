@@ -50,6 +50,7 @@ An id is an area, a dash and 4 characters, like auth-7f3k.
 tonka show <id> [--limit N]  title, description, anchors (file:line), commits
 tonka why <file:line>        items linked to the commit; --explain checks line anchors
 tonka review [--base REF]    work in the branch against its base
+tonka resume [id]            title, description, anchors and commits; --limit N
 tonka ls [--area A]          open items: id, anchor count, title, owners
 tonka ls --done              closed items: id, closing commit, title, owners
 tonka init                   create TONKA/ and add the work-tracking line to AGENTS.md
@@ -255,6 +256,70 @@ fn show_json(report: &Report, limit: Option<usize>) -> String {
         limit,
         json!({"anchors": report.anchors.len(), "commits": report.commits.len()}),
     )
+}
+
+/// The bounded context for a new session.
+pub fn resume(report: &Report, limit: usize, as_json: bool) -> String {
+    if as_json {
+        let anchors = first(&report.anchors, Some(limit));
+        let commits = first(&report.commits, Some(limit));
+        return to_line(json!({
+            "schema": SCHEMA,
+            "id": report.id.as_str(),
+            "status": report.status.as_str(),
+            "title": report.item.as_ref().map(|item| item.title.as_str()),
+            "owners": report.item.as_ref().map_or(&[][..], |item| &item.owners[..]),
+            "description": report.item.as_ref().and_then(|item| item.description.as_deref()),
+            "anchors": anchors.iter().map(|anchor| json!({
+                "path": anchor.path,
+                "line": anchor.line,
+                "column": anchor.column,
+                "kind": anchor.kind,
+                "text": anchor.text,
+            })).collect::<Vec<_>>(),
+            "commits": commits.iter().map(commit_ref_json).collect::<Vec<_>>(),
+            "closed_by": report.closed.as_ref().map(|closed| json!({
+                "hash": closed.hash,
+                "subject": closed.subject,
+            })),
+            "totals": {
+                "anchors": report.anchors.len(),
+                "commits": report.commits.len(),
+            },
+        }));
+    }
+
+    let mut out = String::new();
+    let _ = write!(out, "{} {}", report.id, report.status.as_str());
+    if let Some(item) = &report.item {
+        let _ = write!(out, "  {}", title_and_owners(item));
+    }
+    out.push('\n');
+    if let Some(description) = report
+        .item
+        .as_ref()
+        .and_then(|item| item.description.as_deref())
+    {
+        let _ = writeln!(out, "  {description}");
+    }
+    if let Some(closed) = &report.closed {
+        let _ = writeln!(out, "closed by {} {}", closed.hash, closed.subject);
+    }
+    let _ = writeln!(out, "anchors {}", report.anchors.len());
+    let anchors = first(&report.anchors, Some(limit));
+    out.push_str(&anchor_lines(anchors));
+    if limit > 0 {
+        out.push_str(&remaining(anchors.len(), report.anchors.len()));
+    }
+    let _ = writeln!(out, "commits {}", report.commits.len());
+    let commits = first(&report.commits, Some(limit));
+    for commit in commits {
+        let _ = writeln!(out, "  {} {}", commit.hash, commit.subject);
+    }
+    if limit > 0 {
+        out.push_str(&remaining(commits.len(), report.commits.len()));
+    }
+    out
 }
 
 /// ```text

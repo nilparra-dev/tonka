@@ -9,6 +9,7 @@ An id is an area, a dash and 4 characters, like auth-7f3k.
 tonka show <id> [--limit N]  title, description, anchors (file:line), commits
 tonka why <file:line>        items linked to the commit; --explain checks line anchors
 tonka review [--base REF]    work in the branch against its base
+tonka resume [id]            title, description, anchors and commits; --limit N
 tonka ls [--area A]          open items: id, anchor count, title, owners
 tonka ls --done              closed items: id, closing commit, title, owners
 tonka init                   create TONKA/ and add the work-tracking line to AGENTS.md

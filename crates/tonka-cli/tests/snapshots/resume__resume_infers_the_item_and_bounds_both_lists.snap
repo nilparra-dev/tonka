@@ -1,0 +1,20 @@
+---
+source: crates/tonka-cli/tests/resume.rs
+expression: run.stdout
+---
+auth-7f3k open  Passkey login  @nil
+  Store WebAuthn credentials per user, fall back to password.
+anchors 6
+  src/auth/webauthn.ts:1  TODO validate challenge
+  src/auth/webauthn.ts:2  FIXME store counter
+  src/auth/webauthn.ts:3  TODO handle timeout
+  src/auth/webauthn.ts:4  HACK temporary flag
+  src/db/schema.sql:1     TODO credentials table
+  ... 1 more
+commits 6
+  491f227 document passkeys
+  a3b41c6 index credentials
+  c35e3bd expire sessions
+  56def8c persist counter
+  39f82f4 wire challenge endpoint
+  ... 1 more

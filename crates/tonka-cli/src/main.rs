@@ -11,7 +11,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand, ValueEnum};
 use tonka_core::Error;
 use tonka_core::check;
-use tonka_core::git::ShellGit;
+use tonka_core::git::{Git, ShellGit};
 use tonka_core::history::{DEFAULT_HISTORY, ItemsHistory};
 use tonka_core::hook;
 use tonka_core::id::{Id, normalize_area};
@@ -102,6 +102,14 @@ enum Command {
         /// default branch.
         #[arg(long, value_name = "REF")]
         base: Option<String>,
+    },
+    /// Show the compact context for an item in a new session.
+    Resume {
+        /// Item ID. Defaults to the ID at the start of the current branch.
+        id: Option<String>,
+        /// Print at most N anchors and N commits. Use zero for counts only.
+        #[arg(long, value_name = "N", default_value_t = 5)]
+        limit: usize,
     },
     /// Close an item. Fails while anchors still point to it or its text is
     /// not committed.
@@ -222,6 +230,7 @@ fn run(cli: Cli) -> Result<ExitCode, Error> {
         Command::Review { .. } => {
             Some("items closed in older commits may be missing from the review")
         }
+        Command::Resume { .. } => Some("older commits and a closed item's history may be missing"),
         _ => None,
     };
     if let Some(hidden) = hidden
@@ -321,6 +330,36 @@ fn run(cli: Cli) -> Result<ExitCode, Error> {
             )?;
             warn(&report.warnings);
             emit(&output::review(&report, json));
+        }
+        Command::Resume { id, limit } => {
+            let id = match id {
+                Some(text) => parse_id(&text)?,
+                None => {
+                    let branch = git.current_branch()?.ok_or_else(|| {
+                        Error::Invalid(
+                            "pass an item id or run this on a branch named <id>-topic".into(),
+                        )
+                    })?;
+                    hook::branch_id(&branch).ok_or_else(|| {
+                        Error::Invalid(format!(
+                            "branch {branch:?} does not start with an item id; \
+                             pass an item id or use a branch named <id>-topic"
+                        ))
+                    })?
+                }
+            };
+            let items = workspace.load_items()?;
+            let scan = workspace.scan();
+            warn(&scan.warnings);
+            let report = show::build(
+                &id,
+                items.as_ref(),
+                &scan.anchors,
+                &git,
+                Some(DEFAULT_HISTORY),
+            )?
+            .ok_or_else(|| Error::Invalid(format!("no item {id}")))?;
+            emit(&output::resume(&report, limit, json));
         }
         Command::Done { id, discard } => {
             let id = parse_id(&id)?;

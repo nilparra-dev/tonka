@@ -1,0 +1,5 @@
+---
+source: crates/tonka-cli/tests/resume.rs
+expression: run.stdout
+---
+{"schema":1,"id":"auth-7f3k","status":"open","title":"Passkey login","owners":["nil"],"description":"Store WebAuthn credentials per user, fall back to password.","anchors":[{"path":"src/auth/webauthn.ts","line":1,"column":4,"kind":"TODO","text":"validate challenge"},{"path":"src/auth/webauthn.ts","line":2,"column":4,"kind":"FIXME","text":"store counter"},{"path":"src/auth/webauthn.ts","line":3,"column":4,"kind":"TODO","text":"handle timeout"},{"path":"src/auth/webauthn.ts","line":4,"column":4,"kind":"HACK","text":"temporary flag"},{"path":"src/db/schema.sql","line":1,"column":4,"kind":"TODO","text":"credentials table"}],"commits":[{"hash":"491f227","subject":"document passkeys"},{"hash":"a3b41c6","subject":"index credentials"},{"hash":"c35e3bd","subject":"expire sessions"},{"hash":"56def8c","subject":"persist counter"},{"hash":"39f82f4","subject":"wire challenge endpoint"}],"closed_by":null,"totals":{"anchors":6,"commits":6}}

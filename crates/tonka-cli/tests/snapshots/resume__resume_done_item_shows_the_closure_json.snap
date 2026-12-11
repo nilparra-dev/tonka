@@ -1,0 +1,5 @@
+---
+source: crates/tonka-cli/tests/resume.rs
+expression: run.stdout
+---
+{"schema":1,"id":"bill-2m9q","status":"done","title":"PDF invoices for customers","owners":["ana"],"description":null,"anchors":[],"commits":[{"hash":"70e4e4b","subject":"render totals"},{"hash":"a9ef029","subject":"rename invoice item"},{"hash":"656b92d","subject":"add invoice model"}],"closed_by":{"hash":"70e4e4b","subject":"render totals"},"totals":{"anchors":0,"commits":3}}

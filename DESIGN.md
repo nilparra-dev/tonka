@@ -2,7 +2,7 @@
 
 This document describes `tonka`, a small tool for tracking work in any codebase, from a personal project to a large monorepo. People and coding agents use it the same way.
 
-Status: implemented through roadmap step 2, plus `tonka why`. `adopt`, the agent skill and distribution are next. Decisions that are hard to reverse are recorded in [docs/adr/](docs/adr/).
+Status: implemented through roadmap step 2, plus `tonka why`, `tonka init` and the agent skill. `adopt` and distribution are next. Decisions that are hard to reverse are recorded in [docs/adr/](docs/adr/).
 
 ## Goals
 
@@ -101,7 +101,7 @@ A task with a place in the code lives in the comment itself:
 
 - No line numbers are stored anywhere. The scanner finds the anchor wherever the code moves, so refactors don't break links.
 - `FIXME(id)` and `HACK(id)` work the same way.
-- Plain `TODO` comments without an ID are fine. `tonka adopt` gives them an ID and rewrites the comment.
+- Plain `TODO` comments without an ID are fine. The planned `tonka adopt` will give them an ID and rewrite the comment.
 - The scanner does not try to understand comment syntax. It runs one strict regex over every text file that is not ignored, so it works in any language and also finds anchors in Markdown docs. The ID format makes false positives rare. Detecting real comments in 50+ languages is a project of its own and buys very little here.
 
 ```
@@ -159,6 +159,8 @@ before creating, closing, or linking tracked work.
 
 That section is the per-project activation marker. The global agent instructions only need to say that a repository with `TONKA/` uses tonka and that the `tonka` skill has the workflow. `tonka init` is idempotent and preserves the rest of `AGENTS.md`.
 
+The skill lives in [skills/tonka/SKILL.md](skills/tonka/SKILL.md) and is installed once per machine. It covers the workflow (planning with anchors, branches and trailers, closing, checks) and sends the agent to `tonka help agents` for the commands, so it does not have to change with every release.
+
 See [ADR-0008](docs/adr/0008-agent-activation.md).
 
 The directory is called `TONKA`, in capitals and without an extension, like `README` or `LICENSE`. It stays visible at the root, so people notice it in a repo listing and in PR diffs. `TODO` was ruled out because many repos already have one, and a hidden `.tonka` would be easy to miss.
@@ -179,9 +181,9 @@ Work: auth-7f3k
 
 - `tonka show` reads trailers from `git log`, so history is never stored twice.
 - A `commit-msg` hook adds the trailer from the branch name. A branch called `auth-7f3k-passkeys` gets `Work: auth-7f3k` without anyone typing it. Trailers only get used if they cost nothing, so this hook ships with the first version that reads them. `tonka hook install` sets it up.
-- A commit can carry more than one `Work:` trailer.
+- A commit can carry more than one `Work:` trailer only when the lines are adjacent in the same trailer block. A blank line between them leaves only the last one linked.
 
-An ordinary merge keeps the commits that created and closed an item. Git's default path simplification can hide both commits if the merged tree matches the first parent. Tonka uses `git log --full-history` for item paths. If a squash would drop the whole lifetime of an item, `tonka show <id> --trailers` exports its final line for the squash message.
+An ordinary merge keeps the commits that created and closed an item. Git's default path simplification can hide both commits if the merged tree matches the first parent. Tonka uses `git log --full-history` for item paths. If a squash would drop the whole lifetime of an item, `tonka show <id> --trailers` exports the `Work:` and `Work-Closed:` trailers for the squash message.
 
 See [ADR-0005](docs/adr/0005-commit-trailer.md) and [ADR-0009](docs/adr/0009-squash-closures.md).
 
@@ -190,7 +192,7 @@ See [ADR-0005](docs/adr/0005-commit-trailer.md) and [ADR-0009](docs/adr/0009-squ
 - An area prefix plus a four-character random suffix, for example `auth-7f3k`.
 - The suffix uses lowercase Crockford base32 (`0-9` and `a-z` without `i`, `l`, `o`, `u`). The characters are hard to confuse when read aloud or typed, and dropping `u` makes accidental English words unlikely.
 - Random suffixes avoid collisions when two branches or two agents create items at the same time, which sequential numbers can't do. `tonka new` checks the IDs it can see locally, so a collision needs two branches to pick the same ID. With 100 items in one area the chance of any pair matching is around 0.5%, and `tonka lint` catches it.
-- The prefix is free text and usually matches a package or folder. It is only a hint and is never migrated. If the `auth` area is renamed to `identity`, old IDs keep their prefix.
+- The prefix is lowercase letters and digits, starting with a letter, and usually matches a package or folder. It is only a hint and is never migrated. If the `auth` area is renamed to `identity`, old IDs keep their prefix.
 - IDs are easy to grep and don't clash with common words or issue numbers like `#123`.
 
 See [ADR-0003](docs/adr/0003-id-format.md).
@@ -221,13 +223,13 @@ See [ADR-0003](docs/adr/0003-id-format.md).
 
 `--changed` checks source lines and commits that differ from the merge base with the default branch. It checks each touched item file in full, even if the diff only removes lines. If an item disappears or becomes invalid, it scans for anchors that just became orphaned. A monorepo with thousands of old TODOs can adopt `tonka` without fixing them all first.
 
-Output is `file:line:col: message`, which editors and most CI systems pick up without a plugin. `--format github` prints GitHub Actions annotations.
+File problems print as `file:line:col: message` (scan warnings omit the position), which editors and most CI systems pick up without a plugin; commit problems print as `hash: message`. `--format github` prints GitHub Actions annotations.
 
 When a shallow clone lacks the history to verify a `Work:` trailer, lint exits with 2 and reports which IDs it could not verify. Other problems still appear in the same run. Fetch the complete history with `git fetch --unshallow` or `fetch-depth: 0` in CI.
 
-### `tonka adopt`
+### `tonka adopt` (planned)
 
-It rewrites other people's code, so it is careful by default.
+It will rewrite other people's code, so it is careful by default.
 
 - Dry run unless `--write` is passed. The dry run prints the exact diff.
 - The area comes from `--area` or from the path (`packages/auth/...` becomes `auth`).
@@ -274,7 +276,7 @@ Rust. See [ADR-0001](docs/adr/0001-rust.md). The ripgrep crates (`ignore`, `grep
 A Cargo workspace with two crates.
 
 - `tonka-core`: the library. Items directory reader and writer, anchor scanner, ID generation, lint rules, and a `Git` trait for everything that touches history. No console output, no `process::exit`.
-- `tonka`: argument parsing with `clap`, output formatting, exit codes. The package name is `tonka` so `cargo install tonka` works; the directory is `crates/tonka-cli`.
+- `tonka`: argument parsing with `clap`, output formatting, exit codes. The package name is `tonka`, so `cargo install tonka` will work once the crate is published; the directory is `crates/tonka-cli`.
 
 The `Git` trait is implemented by shelling out to `git` at first. Tests use a fake implementation or a real repo in a temp directory. Switching to `gix` later only touches the implementation, and only if shelling out breaks the performance budget.
 

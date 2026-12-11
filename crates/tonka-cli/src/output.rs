@@ -15,6 +15,7 @@ use tonka_core::lint::Problem;
 use tonka_core::list::OpenItem;
 use tonka_core::scan::Anchor;
 use tonka_core::show::Report;
+use tonka_core::why::Evidence;
 
 const SCHEMA: u32 = 1;
 
@@ -44,8 +45,8 @@ tonka tracks work in three places: TODO(<id>) comments in the code, one file
 per open item in TONKA/, and \"Work: <id>\" trailers in commits.
 An id is an area, a dash and 4 characters, like auth-7f3k.
 
-tonka show <id>              title, description, anchors (file:line), commits
-tonka why <file:line>        item behind a line, from git blame and Work: trailers
+tonka show <id> [--limit N]  title, description, anchors (file:line), commits
+tonka why <file:line>        items linked to the commit; --explain checks line anchors
 tonka ls [--area A]          open items: id, anchor count, title, owners
 tonka ls --done              closed items: id, closing commit, title, owners
 tonka init                   create TONKA/ and add the work-tracking line to AGENTS.md
@@ -98,20 +99,45 @@ pub fn init(report: &tonka_core::workspace::Init, root: &Path, as_json: bool) ->
     )
 }
 
+fn first<T>(rows: &[T], limit: Option<usize>) -> &[T] {
+    &rows[..limit.unwrap_or(rows.len()).min(rows.len())]
+}
+
+fn with_totals(mut value: Value, limit: Option<usize>, totals: Value) -> String {
+    if limit.is_some() {
+        value["totals"] = totals;
+    }
+    to_line(value)
+}
+
+fn remaining(shown: usize, total: usize) -> String {
+    if shown == total {
+        String::new()
+    } else {
+        format!("  ... {} more\n", total - shown)
+    }
+}
+
 /// ```text
 /// auth-7f3k  3  Passkey login  @nil
 /// bill-2m9q  0  PDF invoices
 /// ```
-pub fn ls_open(items: &[OpenItem], as_json: bool) -> String {
+pub fn ls_open(items: &[OpenItem], limit: Option<usize>, as_json: bool) -> String {
+    let total = items.len();
+    let items = first(items, limit);
     if as_json {
-        return to_line(json!({
-            "schema": SCHEMA,
-            "items": items.iter().map(|o| {
-                let mut value = item_json(&o.item, "open");
-                value["anchors"] = json!(o.anchors);
-                value
-            }).collect::<Vec<_>>(),
-        }));
+        return with_totals(
+            json!({
+                "schema": SCHEMA,
+                "items": items.iter().map(|o| {
+                    let mut value = item_json(&o.item, "open");
+                    value["anchors"] = json!(o.anchors);
+                    value
+                }).collect::<Vec<_>>(),
+            }),
+            limit,
+            json!({"items": total}),
+        );
     }
     let id_width = width(items.iter().map(|o| o.item.id.as_str().len()));
     let count_width = width(items.iter().map(|o| o.anchors.to_string().len()));
@@ -125,22 +151,29 @@ pub fn ls_open(items: &[OpenItem], as_json: bool) -> String {
                 title_and_owners(&o.item)
             )
         })
+        .chain(std::iter::once(remaining(items.len(), total)))
         .collect()
 }
 
 /// ```text
 /// bill-2m9q  d5d8341  PDF invoices
 /// ```
-pub fn ls_done(items: &[ClosedItem], as_json: bool) -> String {
+pub fn ls_done(items: &[ClosedItem], limit: Option<usize>, as_json: bool) -> String {
+    let total = items.len();
+    let items = first(items, limit);
     if as_json {
-        return to_line(json!({
-            "schema": SCHEMA,
-            "items": items.iter().map(|c| {
-                let mut value = item_json(&c.item, "done");
-                value["commit"] = json!(c.hash);
-                value
-            }).collect::<Vec<_>>(),
-        }));
+        return with_totals(
+            json!({
+                "schema": SCHEMA,
+                "items": items.iter().map(|c| {
+                    let mut value = item_json(&c.item, "done");
+                    value["commit"] = json!(c.hash);
+                    value
+                }).collect::<Vec<_>>(),
+            }),
+            limit,
+            json!({"items": total}),
+        );
     }
     let id_width = width(items.iter().map(|c| c.item.id.as_str().len()));
     let hash_width = width(items.iter().map(|c| c.hash.chars().count()));
@@ -154,6 +187,7 @@ pub fn ls_done(items: &[ClosedItem], as_json: bool) -> String {
                 title_and_owners(&c.item)
             )
         })
+        .chain(std::iter::once(remaining(items.len(), total)))
         .collect()
 }
 
@@ -166,9 +200,9 @@ pub fn ls_done(items: &[ClosedItem], as_json: bool) -> String {
 /// commits 1
 ///   a1b2c3d add credentials model
 /// ```
-pub fn show(report: &Report, as_json: bool) -> String {
+pub fn show(report: &Report, limit: Option<usize>, as_json: bool) -> String {
     if as_json {
-        return show_json(report);
+        return show_json(report, limit);
     }
     let mut out = String::new();
     let _ = write!(out, "{} {}", report.id, report.status.as_str());
@@ -181,41 +215,49 @@ pub fn show(report: &Report, as_json: bool) -> String {
         out.push('\n');
     }
     let _ = writeln!(out, "anchors {}", report.anchors.len());
-    out.push_str(&anchor_lines(&report.anchors));
+    let anchors = first(&report.anchors, limit);
+    out.push_str(&anchor_lines(anchors));
+    out.push_str(&remaining(anchors.len(), report.anchors.len()));
     let _ = writeln!(out, "commits {}", report.commits.len());
-    for commit in &report.commits {
+    let commits = first(&report.commits, limit);
+    for commit in commits {
         let _ = writeln!(out, "  {} {}", commit.hash, commit.subject);
     }
+    out.push_str(&remaining(commits.len(), report.commits.len()));
     out
 }
 
-fn show_json(report: &Report) -> String {
+fn show_json(report: &Report, limit: Option<usize>) -> String {
     let item = report.item.as_ref();
-    to_line(json!({
-        "schema": SCHEMA,
-        "id": report.id.as_str(),
-        "status": report.status.as_str(),
-        "title": item.map(|i| i.title.as_str()),
-        "owners": item.map_or(&[][..], |i| &i.owners[..]),
-        "description": item.and_then(|i| i.description.as_deref()),
-        "anchors": report.anchors.iter().map(|a| json!({
-            "path": a.path,
-            "line": a.line,
-            "column": a.column,
-            "kind": a.kind,
-            "text": a.text,
-        })).collect::<Vec<_>>(),
-        "commits": report.commits.iter().map(|c| json!({
-            "hash": c.hash,
-            "subject": c.subject,
-        })).collect::<Vec<_>>(),
-    }))
+    with_totals(
+        json!({
+            "schema": SCHEMA,
+            "id": report.id.as_str(),
+            "status": report.status.as_str(),
+            "title": item.map(|i| i.title.as_str()),
+            "owners": item.map_or(&[][..], |i| &i.owners[..]),
+            "description": item.and_then(|i| i.description.as_deref()),
+            "anchors": first(&report.anchors, limit).iter().map(|a| json!({
+                "path": a.path,
+                "line": a.line,
+                "column": a.column,
+                "kind": a.kind,
+                "text": a.text,
+            })).collect::<Vec<_>>(),
+            "commits": first(&report.commits, limit).iter().map(|c| json!({
+                "hash": c.hash,
+                "subject": c.subject,
+            })).collect::<Vec<_>>(),
+        }),
+        limit,
+        json!({"anchors": report.anchors.len(), "commits": report.commits.len()}),
+    )
 }
 
 /// ```text
 /// auth-7f3k  Passkey login  (open)  a1b2c3d add credentials model
 /// ```
-pub fn why(report: &tonka_core::why::Report, as_json: bool) -> String {
+pub fn why(report: &tonka_core::why::Report, as_json: bool, explain: bool) -> String {
     if as_json {
         return to_line(json!({
             "schema": SCHEMA,
@@ -225,11 +267,21 @@ pub fn why(report: &tonka_core::why::Report, as_json: bool) -> String {
                 "hash": commit.hash,
                 "subject": commit.subject,
             })),
-            "items": report.items.iter().map(|trace| json!({
-                "id": trace.id.as_str(),
-                "status": trace.status.as_str(),
-                "title": trace.item.as_ref().map(|item| item.title.as_str()),
-            })).collect::<Vec<_>>(),
+            "items": report.items.iter().map(|trace| {
+                let mut item = json!({
+                    "id": trace.id.as_str(),
+                    "status": trace.status.as_str(),
+                    "title": trace.item.as_ref().map(|item| item.title.as_str()),
+                });
+                if explain {
+                    item["evidence"] = match trace.evidence {
+                        Evidence::Anchor => json!(["anchor"]),
+                        Evidence::Trailer => json!(["trailer"]),
+                        Evidence::Both => json!(["anchor", "trailer"]),
+                    };
+                }
+                item
+            }).collect::<Vec<_>>(),
         }));
     }
 
@@ -242,18 +294,19 @@ pub fn why(report: &tonka_core::why::Report, as_json: bool) -> String {
     }
     let mut out = String::new();
     for trace in &report.items {
-        let title = trace.item.as_ref().map_or("", |item| item.title.as_str());
-        if title.is_empty() {
-            let _ = writeln!(out, "{}  ({})  {commit}", trace.id, trace.status.as_str());
-        } else {
-            let _ = writeln!(
-                out,
-                "{}  {}  ({})  {commit}",
-                trace.id,
-                title,
-                trace.status.as_str()
-            );
+        let _ = write!(out, "{}  ", trace.id);
+        if let Some(item) = &trace.item {
+            let _ = write!(out, "{}  ", item.title);
         }
+        let _ = write!(out, "({})  ", trace.status.as_str());
+        if explain {
+            out.push_str(match trace.evidence {
+                Evidence::Anchor => "anchor  ",
+                Evidence::Trailer => "commit-only  ",
+                Evidence::Both => "anchor+trailer  ",
+            });
+        }
+        let _ = writeln!(out, "{commit}");
     }
     out
 }

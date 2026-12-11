@@ -69,6 +69,9 @@ enum Command {
         /// List closed items from git history instead.
         #[arg(long)]
         done: bool,
+        /// Print at most N items after filtering by area.
+        #[arg(long, value_name = "N")]
+        limit: Option<usize>,
     },
     /// Show the description, anchors and commits of one item.
     Show {
@@ -79,11 +82,18 @@ enum Command {
         /// Print trailers to preserve a closed item in a squash commit.
         #[arg(long, conflicts_with = "all_history")]
         trailers: bool,
+        /// Print at most N anchors and N commits. Use zero for counts only.
+        #[arg(long, value_name = "N", conflicts_with = "trailers")]
+        limit: Option<usize>,
     },
     /// Follow git blame and the Work: trailer back to the item behind a line.
     Why {
         /// `file:line`, relative to the repo root or absolute.
         location: String,
+        /// Show whether an item comes from an anchor on the line or only from
+        /// the commit's Work: trailer.
+        #[arg(long)]
+        explain: bool,
     },
     /// Close an item. Fails while anchors still point to it or its text is
     /// not committed.
@@ -236,23 +246,24 @@ fn run(cli: Cli) -> Result<ExitCode, Error> {
                 workspace.create_item(&git, &area, &title, &owner, description.as_deref())?;
             emit(&output::new_item(&item, json));
         }
-        Command::Ls { area, done } => {
+        Command::Ls { area, done, limit } => {
             let items = workspace.load_items()?;
             if done {
                 let history = ItemsHistory::read(&git, None)?;
                 let closed = list::closed_items(items.as_ref(), &history, area.as_deref());
-                emit(&output::ls_done(&closed, json));
+                emit(&output::ls_done(&closed, limit, json));
             } else {
                 let scan = workspace.scan();
                 warn(&scan.warnings);
                 let open = list::open_items(items.as_ref(), &scan.anchors, area.as_deref());
-                emit(&output::ls_open(&open, json));
+                emit(&output::ls_open(&open, limit, json));
             }
         }
         Command::Show {
             id,
             all_history,
             trailers,
+            limit,
         } => {
             let id = parse_id(&id)?;
             let items = workspace.load_items()?;
@@ -277,13 +288,17 @@ fn run(cli: Cli) -> Result<ExitCode, Error> {
             let history = (!all_history).then_some(DEFAULT_HISTORY);
             let report = show::build(&id, items.as_ref(), &scan.anchors, &git, history)?
                 .ok_or_else(|| Error::Invalid(format!("no item {id}")))?;
-            emit(&output::show(&report, json));
+            emit(&output::show(&report, limit, json));
         }
-        Command::Why { location } => {
+        Command::Why { location, explain } => {
             let (path, line) = parse_location(&location, workspace.root())?;
             let items = workspace.load_items()?;
-            let report = why::trace(&git, items.as_ref(), &path, line)?;
-            emit(&output::why(&report, json));
+            let report = if explain {
+                why::explain(&git, items.as_ref(), workspace.root(), &path, line)?
+            } else {
+                why::trace(&git, items.as_ref(), &path, line)?
+            };
+            emit(&output::why(&report, json, explain));
         }
         Command::Done { id, discard } => {
             let id = parse_id(&id)?;

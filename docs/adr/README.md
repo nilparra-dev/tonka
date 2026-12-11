@@ -14,5 +14,6 @@ Most of these are formats, not code. `tonka` stores no state of its own, so the 
 | [0006](0006-output-contract.md) | Text and JSON output are a versioned contract | Accepted |
 | [0007](0007-one-file-per-item.md) | One file per open item in `TONKA/` | Accepted |
 | [0008](0008-agent-activation.md) | Global rule, skill and `AGENTS.md` section for agents | Accepted |
+| [0009](0009-squash-closures.md) | Preserve closed items in squash commits | Accepted |
 
 ADR-0004 was replaced after real merge tests showed that adjacent closes and adjacent add/close pairs conflict in a single sorted file. ADR-0007 keeps different items on different paths.

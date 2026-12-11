@@ -68,6 +68,18 @@ The `commit-msg` hook adds the trailer from a branch named `<id>-topic`:
 $ tonka hook install
 ```
 
+### Squash merges
+
+If you open and close an item on the same branch, a squash drops both changes to `TONKA/<id>`. Before merging, run this on the feature branch after committing the closure:
+
+```text
+$ tonka show auth-7f3k --trailers
+Work: auth-7f3k
+Work-Closed: auth-7f3k  Passkey login
+```
+
+Paste both lines into the final squash commit message, separated from the body by a blank line. Repeat for each item that would disappear. A regular merge keeps the original commits and needs no extra trailer. Tonka cannot reconstruct text that never reached the final history.
+
 ### For coding agents
 
 `tonka init` adds the work-tracking section to `AGENTS.md`, so the project announces that it uses tonka. `tonka help agents` prints a short guide. If the global `tonka` skill is installed, the agent loads the full workflow when it sees a `TONKA/` directory.

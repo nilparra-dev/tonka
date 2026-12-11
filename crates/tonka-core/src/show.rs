@@ -41,8 +41,7 @@ pub struct Report {
 
 /// Builds the report for `id`, or `None` if nothing anywhere mentions it.
 /// `history` limits how many commits are read for trailers, `None` reads all
-/// of them. The items directory history is always read in full, since it is
-/// short and a closed item can be old.
+/// of them. A closed item's own path history has no such limit.
 pub fn build(
     id: &Id,
     items: Option<&Items>,
@@ -59,7 +58,7 @@ pub fn build(
 
     let (status, item) = match items.and_then(|items| items.get(id)) {
         Some(item) => (Status::Open, Some(item.clone())),
-        None => match ItemsHistory::read(git, None)?.closed_item(id) {
+        None => match ItemsHistory::read_item(git, id)?.closed_item(id) {
             Some(closed) => (Status::Done, Some(closed.item)),
             None => (Status::Unknown, None),
         },

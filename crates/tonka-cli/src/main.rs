@@ -78,6 +78,9 @@ enum Command {
         /// Read the whole git history instead of the latest commits.
         #[arg(long)]
         all_history: bool,
+        /// Print trailers to preserve a closed item in a squash commit.
+        #[arg(long, conflicts_with = "all_history")]
+        trailers: bool,
     },
     /// Follow git blame and the Work: trailer back to the item behind a line.
     Why {
@@ -196,9 +199,29 @@ fn run(cli: Cli) -> Result<ExitCode, Error> {
                 emit(&output::ls_open(&open, json));
             }
         }
-        Command::Show { id, all_history } => {
+        Command::Show {
+            id,
+            all_history,
+            trailers,
+        } => {
             let id = parse_id(&id)?;
             let items = workspace.load_items()?;
+            if trailers {
+                if workspace.item_path(&id).exists()
+                    || items.as_ref().is_some_and(|items| items.contains(&id))
+                {
+                    return Err(Error::Invalid(format!(
+                        "{id} is still open, close it and commit the deletion before exporting trailers"
+                    )));
+                }
+                let closed = ItemsHistory::read_item(&git, &id)?
+                    .closed_item(&id)
+                    .ok_or_else(|| Error::Invalid(format!(
+                        "no recorded closure for {id}, run this on the branch that committed the deletion"
+                    )))?;
+                emit(&output::closure_trailers(&closed.item, json));
+                return Ok(ExitCode::SUCCESS);
+            }
             let scan = workspace.scan();
             warn(&scan.warnings);
             let history = (!all_history).then_some(DEFAULT_HISTORY);
@@ -335,9 +358,7 @@ fn add_scan_warnings(problems: &mut Vec<Problem>, warnings: &[String]) {
     }
 }
 
-/// The IDs a trailer in the changed commits may point to. Starts with the IDs
-/// open now and at the base, then checks only the trailer IDs that are still
-/// unknown. This avoids reading the whole items history on every PR.
+/// Check file history and paired squash trailers only for unresolved links.
 fn known_for_changed(
     git: &dyn Git,
     current: &HashSet<Id>,
@@ -346,17 +367,13 @@ fn known_for_changed(
 ) -> Result<HashSet<Id>, Error> {
     let mut known = current.clone();
     known.extend(base.iter().cloned());
-    for commit in commits {
-        for value in &commit.work {
-            let Some(id) = Id::parse(value) else {
-                continue;
-            };
-            if !known.contains(&id)
-                && git.path_has_history(&format!("{FILE_NAME}/{}", id.as_str()))?
-            {
-                known.insert(id);
-            }
-        }
+    if commits
+        .iter()
+        .flat_map(|commit| &commit.work)
+        .filter_map(|value| Id::parse(value))
+        .any(|id| !known.contains(&id))
+    {
+        known.extend(ItemsHistory::read(git, None)?.ever_added());
     }
     Ok(known)
 }

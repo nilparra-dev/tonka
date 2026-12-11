@@ -5,12 +5,16 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::Result;
-use crate::git::{Commit, FileChange, Git};
+use crate::git::{ClosedCommit, Commit, FileChange, Git};
 
 #[derive(Default)]
 pub struct FakeGit {
     pub commits: Vec<Commit>,
     pub items_history: Vec<FileChange>,
+    /// Commits with `Work`/`Work-Closed` trailers, newest first.
+    pub closed_commits: Vec<ClosedCommit>,
+    /// The `id` passed to each `closed_trailers` call.
+    pub closed_queries: RefCell<Vec<Option<String>>>,
     /// Content per `rev:path`.
     pub files: HashMap<String, String>,
     /// Commit hash per `(path, line)`.
@@ -31,9 +35,16 @@ impl Git for FakeGit {
         Ok(self.commits.iter().take(n).cloned().collect())
     }
 
-    fn file_history(&self, _path: &str, max_count: Option<usize>) -> Result<Vec<FileChange>> {
+    fn file_history(&self, path: &str, max_count: Option<usize>) -> Result<Vec<FileChange>> {
         let n = max_count.unwrap_or(usize::MAX);
-        Ok(self.items_history.iter().take(n).cloned().collect())
+        let prefix = format!("{path}/");
+        Ok(self
+            .items_history
+            .iter()
+            .filter(|change| change.path == path || change.path.starts_with(&prefix))
+            .take(n)
+            .cloned()
+            .collect())
     }
 
     fn show_file(&self, rev: &str, path: &str) -> Result<Option<String>> {
@@ -91,5 +102,19 @@ impl Git for FakeGit {
             .iter()
             .find(|commit| commit.hash == hash)
             .cloned())
+    }
+
+    fn closed_trailers(&self, id: Option<&str>) -> Result<Vec<ClosedCommit>> {
+        self.closed_queries.borrow_mut().push(id.map(str::to_owned));
+        // Mimics the grep in `ShellGit::closed_trailers`: narrow the log to
+        // commits whose trailer text mentions the id.
+        Ok(self
+            .closed_commits
+            .iter()
+            .filter(|commit| {
+                id.is_none_or(|id| commit.closed.iter().any(|value| value.contains(id)))
+            })
+            .cloned()
+            .collect())
     }
 }

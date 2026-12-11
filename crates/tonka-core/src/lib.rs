@@ -17,6 +17,7 @@ pub mod id;
 pub mod items;
 pub mod lint;
 pub mod list;
+pub mod review;
 pub mod scan;
 pub mod show;
 pub mod why;

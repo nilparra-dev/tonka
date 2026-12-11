@@ -177,7 +177,7 @@ pub fn shallow_warning(git: &dyn Git, missing: &str) -> Result<Option<String>> {
 }
 
 /// Either the base itself or the common ancestor may be outside the clone.
-fn with_shallow_hint<T>(git: &dyn Git, result: Result<T>) -> Result<T> {
+pub(crate) fn with_shallow_hint<T>(git: &dyn Git, result: Result<T>) -> Result<T> {
     if let Err(Error::Invalid(message)) = &result
         && let Some(hint) = shallow_warning(git, "the base or common ancestor may be missing")?
     {

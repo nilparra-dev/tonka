@@ -229,7 +229,10 @@ fn lint_changed_errors() {
     let plain = Repo::plain();
     let run = plain.tonka(&["lint", "--changed"]);
     assert_eq!(run.code, 2);
-    assert_eq!(run.stderr, "tonka: --changed needs a git repository\n");
+    assert_eq!(
+        run.stderr,
+        "tonka: comparing with a base needs a git repository\n"
+    );
 
     let run = repo.tonka(&["lint", "--base", "main"]);
     assert_eq!(run.code, 2, "--base requires --changed");

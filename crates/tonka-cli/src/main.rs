@@ -17,6 +17,7 @@ use tonka_core::hook;
 use tonka_core::id::{Id, normalize_area};
 use tonka_core::items::FILE_NAME;
 use tonka_core::list;
+use tonka_core::review;
 use tonka_core::show;
 use tonka_core::why;
 use tonka_core::workspace::{Closed, Workspace};
@@ -94,6 +95,13 @@ enum Command {
         /// the commit's Work: trailer.
         #[arg(long)]
         explain: bool,
+    },
+    /// Review the work a branch adds against its base.
+    Review {
+        /// Branch or commit to compare against. Defaults to the repository's
+        /// default branch.
+        #[arg(long, value_name = "REF")]
+        base: Option<String>,
     },
     /// Close an item. Fails while anchors still point to it or its text is
     /// not committed.
@@ -211,6 +219,9 @@ fn run(cli: Cli) -> Result<ExitCode, Error> {
         }
         Command::Show { .. } => Some("older commits and a closed item's history may be missing"),
         Command::Why { .. } => Some("`git blame` and older `Work:` trailers may be missing"),
+        Command::Review { .. } => {
+            Some("items closed in older commits may be missing from the review")
+        }
         _ => None,
     };
     if let Some(hidden) = hidden
@@ -299,6 +310,17 @@ fn run(cli: Cli) -> Result<ExitCode, Error> {
                 why::trace(&git, items.as_ref(), &path, line)?
             };
             emit(&output::why(&report, json, explain));
+        }
+        Command::Review { base } => {
+            let report = review::build(
+                &workspace,
+                &git,
+                review::Options {
+                    base: base.as_deref(),
+                },
+            )?;
+            warn(&report.warnings);
+            emit(&output::review(&report, json));
         }
         Command::Done { id, discard } => {
             let id = parse_id(&id)?;

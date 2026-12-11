@@ -1,7 +1,7 @@
 //! An in-memory `Git` for unit tests.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::Result;
@@ -23,6 +23,14 @@ pub struct FakeGit {
     pub config: HashMap<String, String>,
     /// Trailers passed to `add_trailer`.
     pub trailers: RefCell<Vec<String>>,
+    /// Revisions `rev_exists` accepts.
+    pub revs: HashSet<String>,
+    /// The hash `merge_base` returns.
+    pub merge_base: Option<String>,
+    /// The unified diff `diff_from` returns.
+    pub diff: String,
+    /// The paths `untracked_files` returns.
+    pub untracked: Vec<String>,
 }
 
 impl Git for FakeGit {
@@ -59,8 +67,8 @@ impl Git for FakeGit {
         Ok(self.branch.clone())
     }
 
-    fn rev_exists(&self, _rev: &str) -> Result<bool> {
-        Ok(false)
+    fn rev_exists(&self, rev: &str) -> Result<bool> {
+        Ok(self.revs.contains(rev))
     }
 
     fn origin_head(&self) -> Result<Option<String>> {
@@ -68,15 +76,15 @@ impl Git for FakeGit {
     }
 
     fn merge_base(&self, _rev: &str) -> Result<Option<String>> {
-        Ok(None)
+        Ok(self.merge_base.clone())
     }
 
     fn diff_from(&self, _rev: &str) -> Result<String> {
-        Ok(String::new())
+        Ok(self.diff.clone())
     }
 
     fn untracked_files(&self) -> Result<Vec<String>> {
-        Ok(Vec::new())
+        Ok(self.untracked.clone())
     }
 
     fn git_path(&self, _name: &str) -> Result<Option<PathBuf>> {

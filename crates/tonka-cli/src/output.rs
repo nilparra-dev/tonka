@@ -7,12 +7,14 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 use tonka_core::Error;
+use tonka_core::git::Commit;
 use tonka_core::history::ClosedItem;
 use tonka_core::hook::Installed;
 use tonka_core::id::Id;
 use tonka_core::items::Item;
 use tonka_core::lint::Problem;
 use tonka_core::list::OpenItem;
+use tonka_core::review::{ItemChange, Report as ReviewReport};
 use tonka_core::scan::Anchor;
 use tonka_core::show::Report;
 use tonka_core::why::Evidence;
@@ -47,6 +49,7 @@ An id is an area, a dash and 4 characters, like auth-7f3k.
 
 tonka show <id> [--limit N]  title, description, anchors (file:line), commits
 tonka why <file:line>        items linked to the commit; --explain checks line anchors
+tonka review [--base REF]    work in the branch against its base
 tonka ls [--area A]          open items: id, anchor count, title, owners
 tonka ls --done              closed items: id, closing commit, title, owners
 tonka init                   create TONKA/ and add the work-tracking line to AGENTS.md
@@ -309,6 +312,142 @@ pub fn why(report: &tonka_core::why::Report, as_json: bool, explain: bool) -> St
         let _ = writeln!(out, "{commit}");
     }
     out
+}
+
+/// ```text
+/// base main  merge-base c53e4a5
+/// commits 3  items 2  anchors +2 -1  unlinked 1
+///
+/// auth-7f3k  open  Passkey login
+///   item edited
+///   anchors +1 -1
+///     + src/auth.ts:42  TODO validate challenge
+///     - src/auth.ts:38  TODO old challenge
+///   commits 2
+///     02a21bd feat(auth): validate challenge
+///     c53e4a5 feat(auth): start challenge
+///
+/// unlinked commits
+///   feedbee refactor scanner
+/// ```
+pub fn review(report: &ReviewReport, as_json: bool) -> String {
+    if as_json {
+        return to_line(json!({
+            "schema": SCHEMA,
+            "base": report.base,
+            "merge_base": report.merge_base,
+            "commits": report.commits.iter().map(|commit| json!({
+                "hash": commit.hash,
+                "subject": commit.subject,
+                "work": commit.work,
+            })).collect::<Vec<_>>(),
+            "items": report.items.iter().map(|item| json!({
+                "id": item.id.as_str(),
+                "status": item.status.as_str(),
+                "title": item.item.as_ref().map(|item| item.title.as_str()),
+                "change": item.change.map(ItemChange::as_str),
+                "anchors": {
+                    "added": anchors_json(&item.added),
+                    "removed": anchors_json(&item.removed),
+                },
+                "commits": item.commits.iter().map(commit_ref_json).collect::<Vec<_>>(),
+            })).collect::<Vec<_>>(),
+            "unlinked": report.unlinked.iter().map(commit_ref_json).collect::<Vec<_>>(),
+        }));
+    }
+
+    let short = &report.merge_base[..report.merge_base.len().min(7)];
+    let added: usize = report.items.iter().map(|item| item.added.len()).sum();
+    let removed: usize = report.items.iter().map(|item| item.removed.len()).sum();
+    let mut out = String::new();
+    let _ = writeln!(out, "base {}  merge-base {short}", report.base);
+    let _ = writeln!(
+        out,
+        "commits {}  items {}  anchors +{added} -{removed}  unlinked {}",
+        report.commits.len(),
+        report.items.len(),
+        report.unlinked.len()
+    );
+
+    for item in &report.items {
+        out.push('\n');
+        let _ = write!(out, "{}  {}", item.id, item.status.as_str());
+        if let Some(found) = &item.item {
+            let _ = write!(out, "  {}", found.title);
+        }
+        out.push('\n');
+        if let Some(change) = item.change {
+            let _ = writeln!(out, "  item {}", change.as_str());
+        }
+        if !item.added.is_empty() || !item.removed.is_empty() {
+            let _ = writeln!(
+                out,
+                "  anchors +{} -{}",
+                item.added.len(),
+                item.removed.len()
+            );
+            for anchor in &item.added {
+                let _ = writeln!(
+                    out,
+                    "    + {}:{}  {}",
+                    anchor.path,
+                    anchor.line,
+                    anchor_label(anchor)
+                );
+            }
+            for anchor in &item.removed {
+                let _ = writeln!(
+                    out,
+                    "    - {}:{}  {}",
+                    anchor.path,
+                    anchor.line,
+                    anchor_label(anchor)
+                );
+            }
+        }
+        if !item.commits.is_empty() {
+            let _ = writeln!(out, "  commits {}", item.commits.len());
+            for commit in &item.commits {
+                let _ = writeln!(out, "    {} {}", commit.hash, commit.subject);
+            }
+        }
+    }
+
+    if !report.unlinked.is_empty() {
+        out.push('\n');
+        out.push_str("unlinked commits\n");
+        for commit in &report.unlinked {
+            let _ = writeln!(out, "  {} {}", commit.hash, commit.subject);
+        }
+    }
+    out
+}
+
+fn anchors_json(anchors: &[Anchor]) -> Vec<serde_json::Value> {
+    anchors
+        .iter()
+        .map(|anchor| {
+            json!({
+                "path": anchor.path,
+                "line": anchor.line,
+                "column": anchor.column,
+                "kind": anchor.kind,
+                "text": anchor.text,
+            })
+        })
+        .collect()
+}
+
+fn commit_ref_json(commit: &Commit) -> serde_json::Value {
+    json!({ "hash": commit.hash, "subject": commit.subject })
+}
+
+fn anchor_label(anchor: &Anchor) -> String {
+    if anchor.text.is_empty() {
+        anchor.kind.clone()
+    } else {
+        format!("{} {}", anchor.kind, anchor.text)
+    }
 }
 
 pub fn closure_trailers(item: &Item, as_json: bool) -> String {

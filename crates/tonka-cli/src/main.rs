@@ -10,6 +10,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use tonka_core::Error;
+use tonka_core::adopt;
 use tonka_core::check;
 use tonka_core::git::{Git, ShellGit};
 use tonka_core::history::{DEFAULT_HISTORY, ItemsHistory};
@@ -116,6 +117,17 @@ enum Command {
     Near {
         /// Path, optionally followed by :line. Spaces are allowed.
         target: String,
+    },
+    /// Give plain TODOs an ID. Dry run unless --write is passed.
+    Adopt {
+        /// File or directory to adopt. Defaults to the repository root.
+        path: Option<String>,
+        /// Area prefix for every new item. Defaults to the path area.
+        #[arg(long)]
+        area: Option<String>,
+        /// Apply the changes. Without it, print the diff only.
+        #[arg(long)]
+        write: bool,
     },
     /// Close an item. Fails while anchors still point to it or its text is
     /// not committed.
@@ -238,6 +250,9 @@ fn run(cli: Cli) -> Result<ExitCode, Error> {
         }
         Command::Resume { .. } => Some("older commits and a closed item's history may be missing"),
         Command::Near { .. } => Some("older commits for this path may be missing"),
+        Command::Adopt { .. } => {
+            Some("older closed items may be missing, so an ID could be reused")
+        }
         _ => None,
     };
     if let Some(hidden) = hidden
@@ -374,6 +389,23 @@ fn run(cli: Cli) -> Result<ExitCode, Error> {
             warn(&report.warnings);
             emit(&output::near(&report, json));
         }
+        Command::Adopt { path, area, write } => {
+            let path = match path {
+                Some(text) => parse_adopt_path(&text, workspace.root())?,
+                None => None,
+            };
+            let report = adopt::run(
+                &workspace,
+                &git,
+                adopt::Options {
+                    path: path.as_deref(),
+                    area: area.as_deref(),
+                    write,
+                },
+            )?;
+            warn(&report.warnings);
+            emit(&output::adopt(&report, json));
+        }
         Command::Done { id, discard } => {
             let id = parse_id(&id)?;
             let closed = if discard {
@@ -484,6 +516,35 @@ fn help(topic: &[String], json: bool) -> ExitCode {
 
 fn parse_id(text: &str) -> Result<Id, Error> {
     Id::parse(text).ok_or_else(|| Error::Invalid(format!("invalid id {text:?}")))
+}
+
+/// Normalizes an adopt target. `.` and an empty path mean the whole repo.
+fn parse_adopt_path(text: &str, root: &Path) -> Result<Option<String>, Error> {
+    let text = text.trim();
+    if text.is_empty() || text == "." || text == "./" {
+        return Ok(None);
+    }
+    let normalized = text.replace('\\', "/");
+    let normalized = normalized.strip_prefix("./").unwrap_or(&normalized);
+    if normalized.split('/').any(|component| component == "..") {
+        return Err(Error::Invalid("path is outside the repository".into()));
+    }
+    let candidate = Path::new(normalized);
+    let relative = if candidate.is_absolute() {
+        candidate
+            .strip_prefix(root)
+            .map_err(|_| Error::Invalid("path is outside the repository".into()))?
+    } else {
+        candidate
+    };
+    let path = relative.to_string_lossy().replace('\\', "/");
+    if path.is_empty() || path == "." {
+        return Ok(None);
+    }
+    if !root.join(&path).exists() {
+        return Err(Error::Invalid(format!("path {path:?} does not exist")));
+    }
+    Ok(Some(path))
 }
 
 /// Splits an optional `:line` suffix and normalizes a path inside the repo.

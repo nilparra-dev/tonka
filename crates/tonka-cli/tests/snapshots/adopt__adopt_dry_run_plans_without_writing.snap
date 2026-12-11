@@ -1,0 +1,15 @@
+---
+source: crates/tonka-cli/tests/adopt.rs
+expression: hide_ids(&run.stdout)
+---
+would adopt 1 item in 1 file
+  <id>  src/auth/login.ts:2  validate challenge before saving
+
+--- a/src/auth/login.ts
++++ b/src/auth/login.ts
+@@ -1,4 +1,4 @@
+ export function login() {
+-  // TODO: validate challenge before saving
++  // TODO(<id>): validate challenge before saving
+   return true;
+ }

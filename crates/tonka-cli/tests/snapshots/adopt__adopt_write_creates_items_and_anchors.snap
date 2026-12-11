@@ -1,0 +1,7 @@
+---
+source: crates/tonka-cli/tests/adopt.rs
+expression: hide_ids(&run.stdout)
+---
+adopted 2 items in 1 file
+  <id>  src/bill/invoice.ts:1  render totals
+  <id>  src/bill/invoice.ts:2  remove the old flag

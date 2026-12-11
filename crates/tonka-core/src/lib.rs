@@ -5,6 +5,7 @@
 //! function here reads those sources and computes an answer. Nothing in this
 //! crate prints to the console or exits the process; that is the CLI's job.
 
+pub mod adopt;
 pub mod changes;
 pub mod check;
 mod error;

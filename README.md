@@ -149,6 +149,32 @@ bill-2m9q  open  PDF invoices
 
 The path may be relative to the repository root or absolute inside it. Spaces are fine. The `:line` suffix is optional and 1-based. A directory is accepted and covers the anchors and commits under it. No matches prints `matches 0` and exits 0: an empty answer, not an error.
 
+### Adopt plain TODOs
+
+`tonka adopt [path]` gives plain `TODO` comments an ID, an item and an anchor in place. It is a dry run unless `--write` is passed: without it, nothing changes and no item is created.
+
+```text
+$ tonka adopt packages/auth
+would adopt 1 item in 1 file
+  auth-tt76  packages/auth/webauthn.ts:2  validate challenge before saving
+
+--- a/packages/auth/webauthn.ts
++++ b/packages/auth/webauthn.ts
+@@ -1,4 +1,4 @@
+ export async function login() {
+-  // TODO: validate challenge before saving
++  // TODO(auth-tt76): validate challenge before saving
+   return null;
+ }
+```
+
+- The path defaults to the repository root and takes a file or a directory. `--area` sets the area prefix for every new item; without it the area comes from each file's path, so `packages/auth/...` becomes `auth`.
+- Only uppercase plain `TODO` is adopted. `TODO(...)`, `FIXME` and `HACK` are left alone.
+- Line endings and UTF-8/UTF-16 BOM encodings are preserved. A CRLF file stays CRLF.
+- It uses the same text-regex rules as the scanner, so it can match `TODO` inside a string or a document. Review the dry-run diff, and use a path target or `.ignore` to limit it.
+- IDs are generated per run, so a later `--write` can use different suffixes than the dry run; the shape of the diff stays the same.
+- No commit is made. Review the diff and the new item files, then commit when ready.
+
 ### Squash merges
 
 If you open and close an item on the same branch, a squash drops both changes to `TONKA/<id>`. Before merging, run this on the feature branch after committing the closure:
@@ -208,7 +234,7 @@ Use `fetch-depth: 0` with `actions/checkout` in CI. In a shallow clone, a missin
 
 ## Status
 
-Early, and used on its own repository. `tonka why`, `tonka review`, `tonka resume`, `tonka near`, `tonka init` and the agent skill are in place. `tonka adopt`, release binaries and package managers are next. See [DESIGN.md](DESIGN.md) and [docs/adr](docs/adr/).
+Early, and used on its own repository. `tonka why`, `tonka review`, `tonka resume`, `tonka near`, `tonka adopt`, `tonka init` and the agent skill are in place. Release binaries and package managers are next. See [DESIGN.md](DESIGN.md) and [docs/adr](docs/adr/).
 
 ## License
 

@@ -7,6 +7,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 use tonka_core::Error;
+use tonka_core::adopt::Report as AdoptReport;
 use tonka_core::git::Commit;
 use tonka_core::history::ClosedItem;
 use tonka_core::hook::Installed;
@@ -53,6 +54,7 @@ tonka why <file:line>        items linked to the commit; --explain checks line a
 tonka review [--base REF]    work in the branch against its base
 tonka resume [id]            title, description, anchors and commits; --limit N
 tonka near <path[:line]>     items anchored in the file and commits that touched it
+tonka adopt [path]           plain TODOs to items; --area A; --write applies
 tonka ls [--area A]          open items: id, anchor count, title, owners
 tonka ls --done              closed items: id, closing commit, title, owners
 tonka init                   create TONKA/ and add the work-tracking line to AGENTS.md
@@ -258,6 +260,68 @@ fn show_json(report: &Report, limit: Option<usize>) -> String {
         limit,
         json!({"anchors": report.anchors.len(), "commits": report.commits.len()}),
     )
+}
+
+/// Plain TODOs to item IDs, as a plan or as applied changes.
+pub fn adopt(report: &AdoptReport, as_json: bool) -> String {
+    if as_json {
+        return to_line(json!({
+            "schema": SCHEMA,
+            "write": report.write,
+            "items": report.items.iter().map(|item| json!({
+                "id": item.id.as_str(),
+                "area": item.area,
+                "title": item.title,
+                "path": item.path,
+                "line": item.line,
+            })).collect::<Vec<_>>(),
+            "files": report.files.iter().map(|file| json!({
+                "path": file.path,
+                "diff": file.diff,
+            })).collect::<Vec<_>>(),
+        }));
+    }
+
+    if report.items.is_empty() {
+        return "no plain TODOs found\n".to_owned();
+    }
+    let verb = if report.write {
+        "adopted"
+    } else {
+        "would adopt"
+    };
+    let item_noun = if report.items.len() == 1 {
+        "item"
+    } else {
+        "items"
+    };
+    let file_noun = if report.files.len() == 1 {
+        "file"
+    } else {
+        "files"
+    };
+    let mut out = format!(
+        "{verb} {} {item_noun} in {} {file_noun}\n",
+        report.items.len(),
+        report.files.len()
+    );
+    for item in &report.items {
+        let _ = writeln!(
+            out,
+            "  {}  {}:{}  {}",
+            item.id, item.path, item.line, item.title
+        );
+    }
+    if !report.write {
+        for file in &report.files {
+            out.push('\n');
+            out.push_str(&file.diff);
+            if !file.diff.ends_with('\n') {
+                out.push('\n');
+            }
+        }
+    }
+    out
 }
 
 /// Work related to a path or line.

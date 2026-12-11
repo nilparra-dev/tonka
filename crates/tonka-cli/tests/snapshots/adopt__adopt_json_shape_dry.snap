@@ -1,0 +1,5 @@
+---
+source: crates/tonka-cli/tests/adopt.rs
+expression: hide_ids(&run.stdout)
+---
+{"schema":1,"write":false,"items":[{"id":"<id>","area":"core","title":"first task","path":"core/main.ts","line":2}],"files":[{"path":"core/main.ts","diff":"--- a/core/main.ts\n+++ b/core/main.ts\n@@ -1,3 +1,3 @@\n line one\n-// TODO: first task\n+// TODO(<id>): first task\n line three\n"}]}

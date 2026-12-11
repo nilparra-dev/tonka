@@ -518,6 +518,21 @@ fn parse_id(text: &str) -> Result<Id, Error> {
     Id::parse(text).ok_or_else(|| Error::Invalid(format!("invalid id {text:?}")))
 }
 
+/// Resolves an absolute path inside the repository, following symlinks so a
+/// temp directory such as macOS `/var` matches git's `/private/var`.
+fn relative_to_root(candidate: &Path, root: &Path) -> Result<PathBuf, Error> {
+    if !candidate.is_absolute() {
+        return Ok(candidate.to_path_buf());
+    }
+    let canonical_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let canonical = std::fs::canonicalize(candidate).unwrap_or_else(|_| candidate.to_path_buf());
+    canonical
+        .strip_prefix(&canonical_root)
+        .or_else(|_| candidate.strip_prefix(root))
+        .map(Path::to_path_buf)
+        .map_err(|_| Error::Invalid("path is outside the repository".into()))
+}
+
 /// Normalizes an adopt target. `.` and an empty path mean the whole repo.
 fn parse_adopt_path(text: &str, root: &Path) -> Result<Option<String>, Error> {
     let text = text.trim();
@@ -530,13 +545,7 @@ fn parse_adopt_path(text: &str, root: &Path) -> Result<Option<String>, Error> {
         return Err(Error::Invalid("path is outside the repository".into()));
     }
     let candidate = Path::new(normalized);
-    let relative = if candidate.is_absolute() {
-        candidate
-            .strip_prefix(root)
-            .map_err(|_| Error::Invalid("path is outside the repository".into()))?
-    } else {
-        candidate
-    };
+    let relative = relative_to_root(candidate, root)?;
     let path = relative.to_string_lossy().replace('\\', "/");
     if path.is_empty() || path == "." {
         return Ok(None);
@@ -576,13 +585,7 @@ fn parse_near_target(text: &str, root: &Path) -> Result<(String, Option<u64>), E
         return Err(Error::Invalid("path is outside the repository".into()));
     }
     let candidate = Path::new(normalized);
-    let relative = if candidate.is_absolute() {
-        candidate
-            .strip_prefix(root)
-            .map_err(|_| Error::Invalid("path is outside the repository".into()))?
-    } else {
-        candidate
-    };
+    let relative = relative_to_root(candidate, root)?;
     let path = relative.to_string_lossy().replace('\\', "/");
     if path.is_empty() || path == "." {
         return Err(Error::Invalid(

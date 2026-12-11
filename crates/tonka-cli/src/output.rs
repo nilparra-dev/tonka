@@ -14,6 +14,7 @@ use tonka_core::id::Id;
 use tonka_core::items::Item;
 use tonka_core::lint::Problem;
 use tonka_core::list::OpenItem;
+use tonka_core::near::{Reason as NearReason, Report as NearReport};
 use tonka_core::review::{ItemChange, Report as ReviewReport};
 use tonka_core::scan::Anchor;
 use tonka_core::show::Report;
@@ -51,6 +52,7 @@ tonka show <id> [--limit N]  title, description, anchors (file:line), commits
 tonka why <file:line>        items linked to the commit; --explain checks line anchors
 tonka review [--base REF]    work in the branch against its base
 tonka resume [id]            title, description, anchors and commits; --limit N
+tonka near <path[:line]>     items anchored in the file and commits that touched it
 tonka ls [--area A]          open items: id, anchor count, title, owners
 tonka ls --done              closed items: id, closing commit, title, owners
 tonka init                   create TONKA/ and add the work-tracking line to AGENTS.md
@@ -256,6 +258,85 @@ fn show_json(report: &Report, limit: Option<usize>) -> String {
         limit,
         json!({"anchors": report.anchors.len(), "commits": report.commits.len()}),
     )
+}
+
+/// Work related to a path or line.
+pub fn near(report: &NearReport, as_json: bool) -> String {
+    if as_json {
+        return to_line(json!({
+            "schema": SCHEMA,
+            "path": report.path,
+            "line": report.line,
+            "matches": report.matches.iter().map(|found| json!({
+                "id": found.id.as_str(),
+                "status": found.status.as_str(),
+                "title": found.item.as_ref().map(|item| item.title.as_str()),
+                "reasons": found.reasons.iter().map(near_reason_json).collect::<Vec<_>>(),
+            })).collect::<Vec<_>>(),
+        }));
+    }
+
+    let mut out = String::new();
+    match report.line {
+        Some(line) => {
+            let _ = writeln!(out, "{}:{}", report.path, line);
+        }
+        None => {
+            let _ = writeln!(out, "{}", report.path);
+        }
+    }
+    let _ = writeln!(out, "matches {}", report.matches.len());
+    for found in &report.matches {
+        out.push('\n');
+        let _ = write!(out, "{}  {}", found.id, found.status.as_str());
+        if let Some(item) = &found.item {
+            let _ = write!(out, "  {}", item.title);
+        }
+        out.push('\n');
+        for reason in &found.reasons {
+            match reason {
+                NearReason::AnchorLine(anchor) | NearReason::AnchorFile(anchor) => {
+                    let _ = writeln!(
+                        out,
+                        "  anchor {}:{}  {}",
+                        anchor.path,
+                        anchor.line,
+                        anchor_label(anchor)
+                    );
+                }
+                NearReason::Commit(commit) => {
+                    let _ = writeln!(out, "  commit {} {}", commit.hash, commit.subject);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn near_reason_json(reason: &NearReason) -> Value {
+    match reason {
+        NearReason::AnchorLine(anchor) => json!({
+            "reason": "anchor-line",
+            "path": anchor.path,
+            "line": anchor.line,
+            "column": anchor.column,
+            "kind": anchor.kind,
+            "text": anchor.text,
+        }),
+        NearReason::AnchorFile(anchor) => json!({
+            "reason": "anchor-file",
+            "path": anchor.path,
+            "line": anchor.line,
+            "column": anchor.column,
+            "kind": anchor.kind,
+            "text": anchor.text,
+        }),
+        NearReason::Commit(commit) => json!({
+            "reason": "commit",
+            "hash": commit.hash,
+            "subject": commit.subject,
+        }),
+    }
 }
 
 /// The bounded context for a new session.

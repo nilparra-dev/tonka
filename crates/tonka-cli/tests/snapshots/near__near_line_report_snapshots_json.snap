@@ -1,0 +1,5 @@
+---
+source: crates/tonka-cli/tests/near.rs
+expression: run.stdout
+---
+{"schema":1,"path":"src/auth/webauthn.ts","line":2,"matches":[{"id":"auth-7f3k","status":"open","title":"Passkey login","reasons":[{"reason":"anchor-line","path":"src/auth/webauthn.ts","line":2,"column":4,"kind":"TODO","text":"handle timeout"},{"reason":"anchor-file","path":"src/auth/webauthn.ts","line":1,"column":4,"kind":"TODO","text":"validate challenge"},{"reason":"anchor-file","path":"src/auth/webauthn.ts","line":4,"column":4,"kind":"TODO","text":"verify signature"},{"reason":"commit","hash":"4433dd8","subject":"wire challenge endpoint"},{"reason":"commit","hash":"109d182","subject":"add credentials model"}]},{"id":"bill-2m9q","status":"open","title":"PDF invoices","reasons":[{"reason":"anchor-file","path":"src/auth/webauthn.ts","line":3,"column":4,"kind":"FIXME","text":"render totals"}]}]}

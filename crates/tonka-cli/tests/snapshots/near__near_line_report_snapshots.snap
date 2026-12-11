@@ -1,0 +1,16 @@
+---
+source: crates/tonka-cli/tests/near.rs
+expression: run.stdout
+---
+src/auth/webauthn.ts:2
+matches 2
+
+auth-7f3k  open  Passkey login
+  anchor src/auth/webauthn.ts:2  TODO handle timeout
+  anchor src/auth/webauthn.ts:1  TODO validate challenge
+  anchor src/auth/webauthn.ts:4  TODO verify signature
+  commit 4433dd8 wire challenge endpoint
+  commit 109d182 add credentials model
+
+bill-2m9q  open  PDF invoices
+  anchor src/auth/webauthn.ts:3  FIXME render totals

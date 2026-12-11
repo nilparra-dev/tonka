@@ -130,6 +130,25 @@ commits 6
 
 The ID defaults to the item ID at the start of the current branch name (`<id>-topic`), the same convention as the commit-msg hook. Pass an ID to read another item. `--limit N` defaults to 5 and limits anchors and commits separately; `--limit 0` prints the counts only. The command is read-only.
 
+### Near a path
+
+`tonka near <path[:line]>` answers which tracked work is related to a file, a directory or a line. It ranks the exact line first, then other anchors in the file, then commits that touched the path. Each match lists the reasons it appeared.
+
+```text
+$ tonka near src/auth/webauthn.ts:1
+src/auth/webauthn.ts:1
+matches 2
+
+auth-7f3k  open  Passkey login
+  anchor src/auth/webauthn.ts:1  TODO validate challenge before saving
+  commit 7ce84df add credentials model
+
+bill-2m9q  open  PDF invoices
+  anchor src/auth/webauthn.ts:3  TODO render totals
+```
+
+The path may be relative to the repository root or absolute inside it. Spaces are fine. The `:line` suffix is optional and 1-based. A directory is accepted and covers the anchors and commits under it. No matches prints `matches 0` and exits 0: an empty answer, not an error.
+
 ### Squash merges
 
 If you open and close an item on the same branch, a squash drops both changes to `TONKA/<id>`. Before merging, run this on the feature branch after committing the closure:
@@ -189,7 +208,7 @@ Use `fetch-depth: 0` with `actions/checkout` in CI. In a shallow clone, a missin
 
 ## Status
 
-Early, and used on its own repository. `tonka why`, `tonka review`, `tonka resume`, `tonka init` and the agent skill are in place. `tonka adopt`, release binaries and package managers are next. See [DESIGN.md](DESIGN.md) and [docs/adr](docs/adr/).
+Early, and used on its own repository. `tonka why`, `tonka review`, `tonka resume`, `tonka near`, `tonka init` and the agent skill are in place. `tonka adopt`, release binaries and package managers are next. See [DESIGN.md](DESIGN.md) and [docs/adr](docs/adr/).
 
 ## License
 

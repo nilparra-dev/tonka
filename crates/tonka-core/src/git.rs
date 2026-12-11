@@ -4,6 +4,7 @@
 //! Outside a repository, or in one without commits, the read methods return
 //! empty results instead of errors, so `tonka` keeps working on plain folders.
 
+use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -58,6 +59,28 @@ pub trait Git {
     /// `abc123..HEAD`, `None` means everything reachable from `HEAD`.
     /// `max_count = None` reads all of them.
     fn log(&self, range: Option<&str>, max_count: Option<usize>) -> Result<Vec<Commit>>;
+
+    /// Every commit reachable from `HEAD` that touched `path`, newest first,
+    /// with its `Work:` trailers. When `path` is a directory, a commit that
+    /// touched any path under it is included. `path` is relative to the
+    /// directory git runs in.
+    ///
+    /// The default answers from `file_history` and reads each commit in turn.
+    /// That is fine for tests and small histories; implementations should
+    /// override it when they can ask git for the commit list directly.
+    fn path_log(&self, path: &str, max_count: Option<usize>) -> Result<Vec<Commit>> {
+        let mut seen = HashSet::new();
+        let mut commits = Vec::new();
+        for change in self.file_history(path, max_count)? {
+            if !seen.insert(change.hash.clone()) {
+                continue;
+            }
+            if let Some(commit) = self.commit(&change.hash)? {
+                commits.push(commit);
+            }
+        }
+        Ok(commits)
+    }
 
     /// Every commit reachable from `HEAD` that changed `path`, newest first,
     /// with the lines it removed and added. When `path` is a directory, each
@@ -233,6 +256,20 @@ impl Git for ShellGit {
         args.extend(max.as_deref());
         args.extend(["HEAD", "--", path]);
         Ok(parse_file_history(&self.stdout_or_error(&args)?))
+    }
+
+    fn path_log(&self, path: &str, max_count: Option<usize>) -> Result<Vec<Commit>> {
+        if !self.has_head()? {
+            return Ok(Vec::new());
+        }
+        let max = max_count.map(|n| format!("--max-count={n}"));
+        // One log for the whole path: asking the default implementation would
+        // cost one `git log` per commit. --full-history keeps commits that
+        // touched the path on a merged branch; see file_history.
+        let mut args = vec!["log", "--full-history", LOG_FORMAT];
+        args.extend(max.as_deref());
+        args.extend(["HEAD", "--", path]);
+        Ok(parse_log(&self.stdout_or_error(&args)?))
     }
 
     fn show_file(&self, rev: &str, path: &str) -> Result<Option<String>> {
@@ -591,6 +628,54 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn default_path_log_reads_each_commit_once() {
+        use crate::fake::FakeGit;
+
+        let git = FakeGit {
+            commits: vec![
+                Commit {
+                    hash: "c2".into(),
+                    subject: "two".into(),
+                    work: vec!["auth-7f3k".into()],
+                },
+                Commit {
+                    hash: "c1".into(),
+                    subject: "one".into(),
+                    work: vec![],
+                },
+            ],
+            items_history: vec![
+                FileChange {
+                    hash: "c2".into(),
+                    subject: "two".into(),
+                    path: "src/a.ts".into(),
+                    ..FileChange::default()
+                },
+                FileChange {
+                    hash: "c2".into(),
+                    subject: "two".into(),
+                    path: "src/b.ts".into(),
+                    ..FileChange::default()
+                },
+                FileChange {
+                    hash: "c1".into(),
+                    subject: "one".into(),
+                    path: "src/a.ts".into(),
+                    ..FileChange::default()
+                },
+            ],
+            ..FakeGit::default()
+        };
+
+        let commits = git.path_log("src", None).unwrap();
+        assert_eq!(
+            commits.iter().map(|c| c.hash.as_str()).collect::<Vec<_>>(),
+            ["c2", "c1"]
+        );
+        assert_eq!(commits[0].work, ["auth-7f3k"]);
     }
 
     #[test]

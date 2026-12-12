@@ -29,6 +29,18 @@ fn closed_history_repo() -> Repo {
 }
 
 #[test]
+fn new_warns_about_hidden_ids_without_polluting_json() {
+    let repo = closed_history_repo();
+    let clone = repo.shallow_clone(&[]);
+    let run = clone.tonka(&["new", "Next", "--json"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_shallow_hint(&run.stderr);
+    assert!(run.stderr.contains("ID could be reused"));
+    let doc: serde_json::Value = serde_json::from_str(&run.stdout).unwrap();
+    assert!(clone.has_item(doc["id"].as_str().unwrap()));
+}
+
+#[test]
 fn ls_done_warns_about_closed_items_outside_the_clone() {
     let repo = closed_history_repo();
     let clone = repo.shallow_clone(&[]);

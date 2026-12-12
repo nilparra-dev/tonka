@@ -48,7 +48,6 @@ pub fn changed_since(git: &dyn Git, base: &str, root: &Path) -> Result<(String, 
 }
 
 /// Like `changed_since`, but also returns the diff those lines came from.
-/// `review` reads the removed lines to find the anchors the branch deleted.
 pub fn changed_since_with_diff(
     git: &dyn Git,
     base: &str,
@@ -61,6 +60,24 @@ pub fn changed_since_with_diff(
     let mut changed = ChangedLines::from_diff(&diff, git.untracked_files()?);
     read_binary_text(git, root, &merge_base, &mut changed)?;
     Ok((merge_base, diff, changed))
+}
+
+/// Keep the scanner and the UTF-16 comparison on the same side of the
+/// diff. The returned directory lives until review finishes its scan.
+pub(crate) fn committed_since(
+    git: &dyn Git,
+    base: &str,
+) -> Result<(String, tempfile::TempDir, ChangedLines)> {
+    let merge_base = git
+        .merge_base(base)?
+        .ok_or_else(|| Error::invalid(format!("HEAD and {base} have no common ancestor")))?;
+    let diff = git.diff_from(&format!("{merge_base}..HEAD"))?;
+    let mut changed = ChangedLines::from_diff(&diff, []);
+    let mut paths = changed.paths();
+    paths.extend(changed.binary_paths().into_iter().map(str::to_owned));
+    let snapshot = git.head_snapshot(&paths)?;
+    read_binary_text(git, snapshot.path(), &merge_base, &mut changed)?;
+    Ok((merge_base, snapshot, changed))
 }
 
 /// A file git calls binary has no hunks, so the diff says nothing about which
@@ -255,7 +272,7 @@ impl ChangedLines {
             } else if (line.starts_with("Binary files ") || line.starts_with("GIT binary patch"))
                 && let Some(path) = &diff_file
             {
-                // Git gives no hunks for these. `changed_since_with_diff`
+                // Git gives no hunks for these. `read_binary_text`
                 // reads both versions when they are text Tonka can decode.
                 changed.binary_files.insert(path.clone());
             } else if line.starts_with("new file mode") {

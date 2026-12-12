@@ -277,7 +277,15 @@ fn a_reverted_closure_is_not_the_next_closure() {
         assert_eq!(near["matches"][0]["id"], id);
         assert_eq!(near["matches"][0]["status"], expected);
     };
-    check_status("unknown");
+    check_status("pending");
+    let pending = query(&["resume", id, "--json"]);
+    assert_eq!(pending["title"], "Login");
+    assert_eq!(pending["status"], "pending");
+    assert!(pending["closed_by"].is_null());
+    assert_eq!(
+        query(&["why", "login.rs:1", "--json"])["items"][0]["status"],
+        "pending"
+    );
     assert!(
         query(&["ls", "--done", "--json"])["items"]
             .as_array()
@@ -296,6 +304,138 @@ fn a_reverted_closure_is_not_the_next_closure() {
         query(&["resume", id, "--json"])["closed_by"]["hash"],
         hash.trim()
     );
+}
+
+#[test]
+fn pending_deletion_keeps_head_text_even_without_trailers() {
+    let repo = Repo::git_init();
+    repo.write_items(&["auth-7f3k  Login  @nil  | Keep this"]);
+    repo.commit("plan");
+    assert_eq!(repo.tonka(&["done", "auth-7f3k"]).code, 0);
+    repo.git(&["add", "-u"]);
+    let run = repo.tonka(&["show", "auth-7f3k", "--json"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let doc = json_doc(&run.stdout);
+    assert_eq!(doc["status"], "pending");
+    assert_eq!(doc["title"], "Login");
+    assert_eq!(doc["owners"][0], "nil");
+    assert_eq!(doc["description"], "Keep this");
+    assert_eq!(doc["commits"], serde_json::json!([]));
+    repo.git(&[
+        "restore",
+        "--source=HEAD",
+        "--staged",
+        "--worktree",
+        "TONKA",
+    ]);
+    assert!(
+        repo.tonka(&["show", "auth-7f3k"])
+            .stdout
+            .starts_with("auth-7f3k open")
+    );
+}
+
+#[test]
+fn committed_review_uses_head_for_sources_items_and_ignore_rules() {
+    let repo = base_repo();
+    repo.git(&["checkout", "-qb", "feature"]);
+    repo.write("src/.ignore", "skip.rs\n");
+    repo.write("src/skip.rs", "// TODO(skip-1234): excluded\n");
+    repo.write("src/login.rs", "// TODO(auth-7f3k): committed\n");
+    let utf16: Vec<_> = "\u{feff}// TODO(auth-7f3k): wide\n"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    repo.write_bytes("src/wide.rs", &utf16);
+    repo.write_item("auth-7f3k  Committed title");
+    repo.remove_item("bill-2m9q");
+    repo.commit("implement\n\nWork: auth-7f3k");
+    let clean = repo.tonka(&["review", "--base", "main", "--json"]);
+    assert_eq!(clean.code, 0, "{}", clean.stderr);
+    assert_eq!(
+        item(&json_doc(&clean.stdout), "auth-7f3k")["anchors"]["added"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    repo.write("src/.ignore", "login.rs\n");
+    repo.write("src/wide.rs", "staged\n");
+    repo.write_item("auth-7f3k  Staged title");
+    repo.git(&["add", "-A"]);
+    repo.remove_item("auth-7f3k");
+    repo.write("src/login.rs", "// TODO(auth-7f3k): dirty\n");
+    repo.write("new.rs", "// TODO(new-0000): untracked\n");
+    // Local attributes can turn patches into binary summaries, even for
+    // a diff between two commits.
+    repo.write(".gitattributes", "TONKA/* -diff\n");
+    let before = repo.git(&["status", "--porcelain"]);
+    let run = repo.tonka(&["review", "--base", "main", "--committed", "--json"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(run.stdout, clean.stdout);
+    assert_eq!(repo.git(&["status", "--porcelain"]), before);
+    let local = repo.tonka(&["review", "--base", "main", "--json"]);
+    assert!(local.stdout.contains("new-0000"));
+    assert!(local.stdout.contains("skip-1234"));
+    assert_eq!(
+        item(&json_doc(&local.stdout), "auth-7f3k")["status"],
+        "pending"
+    );
+}
+
+#[test]
+fn review_limits_each_list_after_counting() {
+    let repo = mixed_repo();
+    let run = |n: &str| {
+        let run = repo.tonka(&["review", "--base", "main", "--limit", n, "--json"]);
+        assert_eq!(run.code, 0, "{}", run.stderr);
+        json_doc(&run.stdout)
+    };
+    let zero = run("0");
+    let one = run("1");
+    assert_eq!(zero["totals"], one["totals"]);
+    assert_eq!(one["totals"]["commits"], 6);
+    assert_eq!(one["totals"]["items"], 4);
+    assert_eq!(one["totals"]["unlinked"], 1);
+    assert_eq!(
+        one["totals"]["anchors"],
+        serde_json::json!({"added": 3, "removed": 2})
+    );
+    for key in ["items", "commits", "unlinked"] {
+        assert_eq!(zero[key], serde_json::json!([]));
+        assert_eq!(one[key].as_array().unwrap().len(), 1);
+    }
+    assert_eq!(one["items"][0]["id"], "auth-0001");
+    assert_eq!(one["commits"][0]["subject"], "queue next steps");
+    let text = repo.tonka(&["review", "--base", "main", "--limit", "0"]);
+    assert_eq!(text.stdout.lines().count(), 2);
+    assert!(text.stdout.contains("commits 6  items 4"));
+}
+
+#[test]
+fn review_limits_each_items_anchors_and_commits_independently() {
+    let repo = base_repo();
+    repo.git(&["checkout", "-qb", "feature"]);
+    repo.write(
+        "src/auth.ts",
+        "// TODO(auth-7f3k): first\n// TODO(auth-7f3k): second\n",
+    );
+    repo.commit("change anchors\n\nWork: auth-7f3k");
+    repo.commit("finish\n\nWork: auth-7f3k");
+    let run = repo.tonka(&["review", "--committed", "--limit", "1", "--json"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let doc = json_doc(&run.stdout);
+    let auth = item(&doc, "auth-7f3k");
+    assert_eq!(
+        auth["totals"],
+        serde_json::json!({"commits": 2, "anchors": {"added": 2, "removed": 3}})
+    );
+    for side in ["added", "removed"] {
+        assert_eq!(auth["anchors"][side].as_array().unwrap().len(), 1);
+        assert_eq!(auth["anchors"][side][0]["line"], 1);
+    }
+    assert_eq!(auth["commits"].as_array().unwrap().len(), 1);
+    assert_eq!(auth["commits"][0]["subject"], "finish");
 }
 
 #[test]

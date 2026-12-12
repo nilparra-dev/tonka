@@ -50,6 +50,8 @@ pub struct Report {
     pub items: Vec<AdoptedItem>,
     /// One diff per changed file, sorted by path. Present in both modes.
     pub files: Vec<FileDiff>,
+    /// Binary files skipped within the requested scope, in path order.
+    pub binaries: Vec<String>,
     /// Files the scan or the decoder could not read.
     pub warnings: Vec<String>,
 }
@@ -96,7 +98,7 @@ pub fn run(workspace: &Workspace, git: &dyn Git, options: Options<'_>) -> Result
         )));
     }
     let mut warnings = scan.warnings;
-    // TODO(cli-dqw9): Separate skipped binary files from read errors.
+    let mut binaries = Vec::new();
     let mut taken: HashSet<String> = workspace
         .load_items()?
         .map(|items| {
@@ -116,6 +118,12 @@ pub fn run(workspace: &Workspace, git: &dyn Git, options: Options<'_>) -> Result
 
     let fallback_area = fallback_area(workspace.root());
     let (paths, walk_warnings) = walk_files(workspace.root(), options.path);
+    if options.write && !walk_warnings.is_empty() {
+        return Err(Error::invalid(format!(
+            "cannot read adoption targets:\n  {}",
+            walk_warnings.join("\n  ")
+        )));
+    }
     warnings.extend(walk_warnings);
 
     let mut planned_files = Vec::new();
@@ -125,10 +133,22 @@ pub fn run(workspace: &Workspace, git: &dyn Git, options: Options<'_>) -> Result
 
     for path in paths {
         let absolute = workspace.root().join(&path);
-        let source = match SourceFile::read(&absolute, &path) {
+        let bytes = match fs::read(&absolute) {
+            Ok(bytes) => bytes,
+            Err(err) if options.write => return Err(Error::io(&absolute, err)),
+            Err(err) => {
+                warnings.push(format!("{path}: {err}"));
+                continue;
+            }
+        };
+        let source = match SourceFile::from_bytes(bytes) {
             Ok(source) => source,
-            Err(warning) => {
-                warnings.push(warning);
+            Err(DecodeError::Binary) => {
+                binaries.push(path);
+                continue;
+            }
+            Err(DecodeError::Invalid(encoding)) => {
+                warnings.push(format!("{path}: not valid {encoding}"));
                 continue;
             }
         };
@@ -203,6 +223,7 @@ pub fn run(workspace: &Workspace, git: &dyn Git, options: Options<'_>) -> Result
         write: options.write,
         items: adopted,
         files,
+        binaries,
         warnings,
     })
 }
@@ -327,9 +348,8 @@ struct SourceFile {
 }
 
 impl SourceFile {
-    fn read(absolute: &Path, path: &str) -> std::result::Result<SourceFile, String> {
-        let bytes = fs::read(absolute).map_err(|err| format!("{path}: {err}"))?;
-        let (encoding, text) = decode(&bytes).map_err(|reason| format!("{path}: {reason}"))?;
+    fn from_bytes(bytes: Vec<u8>) -> std::result::Result<SourceFile, DecodeError> {
+        let (encoding, text) = decode(&bytes)?;
         Ok(SourceFile {
             encoding,
             bytes,
@@ -370,12 +390,18 @@ fn encode_utf16(text: &str, bom: &[u8], to_bytes: fn(u16) -> [u8; 2]) -> Vec<u8>
     bytes
 }
 
-fn decode(bytes: &[u8]) -> std::result::Result<(Encoding, String), &'static str> {
+#[derive(Debug, PartialEq, Eq)]
+enum DecodeError {
+    Binary,
+    Invalid(&'static str),
+}
+
+fn decode(bytes: &[u8]) -> std::result::Result<(Encoding, String), DecodeError> {
     if let Some(rest) = bytes.strip_prefix(UTF8_BOM) {
         if rest.contains(&0) {
-            return Err("binary file");
+            return Err(DecodeError::Binary);
         }
-        let text = std::str::from_utf8(rest).map_err(|_| "not valid UTF-8")?;
+        let text = std::str::from_utf8(rest).map_err(|_| DecodeError::Invalid("UTF-8"))?;
         return Ok((Encoding::Utf8Bom, text.to_owned()));
     }
     if let Some(rest) = bytes.strip_prefix(UTF16LE_BOM) {
@@ -385,9 +411,9 @@ fn decode(bytes: &[u8]) -> std::result::Result<(Encoding, String), &'static str>
         return decode_utf16(rest, Encoding::Utf16Be, u16::from_be_bytes);
     }
     if bytes.contains(&0) {
-        return Err("binary file");
+        return Err(DecodeError::Binary);
     }
-    let text = std::str::from_utf8(bytes).map_err(|_| "not valid UTF-8")?;
+    let text = std::str::from_utf8(bytes).map_err(|_| DecodeError::Invalid("UTF-8"))?;
     Ok((Encoding::Utf8, text.to_owned()))
 }
 
@@ -395,9 +421,9 @@ fn decode_utf16(
     bytes: &[u8],
     encoding: Encoding,
     from_bytes: fn([u8; 2]) -> u16,
-) -> std::result::Result<(Encoding, String), &'static str> {
+) -> std::result::Result<(Encoding, String), DecodeError> {
     if !bytes.len().is_multiple_of(2) {
-        return Err("not valid UTF-16");
+        return Err(DecodeError::Invalid("UTF-16"));
     }
     let units: Vec<u16> = bytes
         .as_chunks::<2>()
@@ -405,9 +431,9 @@ fn decode_utf16(
         .iter()
         .map(|pair| from_bytes(*pair))
         .collect();
-    let text = String::from_utf16(&units).map_err(|_| "not valid UTF-16")?;
+    let text = String::from_utf16(&units).map_err(|_| DecodeError::Invalid("UTF-16"))?;
     if text.contains('\0') {
-        return Err("binary file");
+        return Err(DecodeError::Binary);
     }
     Ok((encoding, text))
 }
@@ -797,11 +823,20 @@ mod tests {
 
     #[test]
     fn rejects_binary_files_and_invalid_text() {
-        assert_eq!(decode(b"abc\0def").unwrap_err(), "binary file");
-        assert_eq!(decode(&[0x80, 0x81]).unwrap_err(), "not valid UTF-8");
-        assert_eq!(decode(b"\xff\xfe\x00").unwrap_err(), "not valid UTF-16");
+        assert_eq!(decode(b"abc\0def").unwrap_err(), DecodeError::Binary);
+        assert_eq!(
+            decode(&[0x80, 0x81]).unwrap_err(),
+            DecodeError::Invalid("UTF-8")
+        );
+        assert_eq!(
+            decode(b"\xff\xfe\x00").unwrap_err(),
+            DecodeError::Invalid("UTF-16")
+        );
         // An unpaired high surrogate is not valid UTF-16.
-        assert_eq!(decode(b"\xff\xfe\x00\xd8").unwrap_err(), "not valid UTF-16");
+        assert_eq!(
+            decode(b"\xff\xfe\x00\xd8").unwrap_err(),
+            DecodeError::Invalid("UTF-16")
+        );
     }
 
     #[test]
@@ -1221,7 +1256,7 @@ mod tests {
     }
 
     #[test]
-    fn binary_files_are_skipped_with_a_warning() {
+    fn binary_files_are_not_read_errors() {
         let dir = workspace(&[
             ("src/a.rs", b"// TODO: fix\n".to_vec()),
             ("src/logo.png", vec![0x89, b'P', b'N', b'G', 0, 1, 2]),
@@ -1239,11 +1274,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(dry.items.len(), 1);
-        assert!(
-            dry.warnings
-                .iter()
-                .any(|warning| warning.contains("logo.png") && warning.contains("binary"))
-        );
+        assert!(dry.warnings.is_empty());
+        assert_eq!(dry.binaries, ["src/logo.png"]);
 
         let written = run_on(
             dir.path(),
@@ -1262,12 +1294,8 @@ mod tests {
             format!("// TODO({}): fix\n", item.id)
         );
         assert!(workspace.item_path(&item.id).exists());
-        assert!(
-            written
-                .warnings
-                .iter()
-                .any(|warning| warning.contains("logo.png") && warning.contains("binary"))
-        );
+        assert!(written.warnings.is_empty());
+        assert_eq!(written.binaries, dry.binaries);
     }
 
     #[test]

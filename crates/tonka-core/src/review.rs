@@ -20,6 +20,8 @@ use crate::workspace::Workspace;
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Options<'a> {
     pub base: Option<&'a str>,
+    /// Use HEAD instead of the working tree for the new side of the diff.
+    pub committed: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -82,14 +84,19 @@ impl ItemChange {
 
 /// Reviews the current branch against `options.base`.
 pub fn build(workspace: &Workspace, git: &dyn Git, options: Options<'_>) -> Result<Report> {
-    // TODO(cli-dqw9): Read committed items, anchors and exclusions from HEAD.
     let base = check::with_shallow_hint(git, changes::resolve_base(git, options.base))?;
-    let (merge_base, _, changed) = check::with_shallow_hint(
-        git,
-        changes::changed_since_with_diff(git, &base, workspace.root()),
-    )?;
-
-    let items = workspace.load_items()?;
+    let (merge_base, changed, items, scan) = if options.committed {
+        let (merge_base, dir, changed) =
+            check::with_shallow_hint(git, changes::committed_since(git, &base))?;
+        let committed = Workspace::new(dir.path());
+        let scan = scan::scan_snapshot(dir.path(), &changed.paths());
+        (merge_base, changed, committed.load_items()?, scan)
+    } else {
+        let (merge_base, changed) =
+            check::with_shallow_hint(git, changes::changed_since(git, &base, workspace.root()))?;
+        let scan = workspace.scan_paths(&changed.paths());
+        (merge_base, changed, workspace.query_items(git)?, scan)
+    };
     let current_open: HashSet<Id> = items
         .iter()
         .flat_map(|items| items.items())
@@ -110,7 +117,6 @@ pub fn build(workspace: &Workspace, git: &dyn Git, options: Options<'_>) -> Resu
     let commits = git.log(Some(&format!("{merge_base}..HEAD")), None)?;
 
     // Only the changed paths are walked, then only anchors on changed lines.
-    let scan = workspace.scan_paths(&changed.paths());
     let added: Vec<Anchor> = scan
         .anchors
         .iter()
@@ -268,8 +274,8 @@ fn review_entry<'a>(
     closed: &BTreeMap<Id, ClosedItem>,
 ) -> &'a mut ItemReview {
     reviews.entry(id.clone()).or_insert_with(|| {
-        let (status, item) = match items.and_then(|items| items.get(id)) {
-            Some(item) => (Status::Open, Some(item.clone())),
+        let (status, item) = match crate::show::local_item(items, id) {
+            Some((status, item)) => (status, Some(item)),
             None => match closed.get(id) {
                 Some(closed) => (Status::Done, Some(closed.item.clone())),
                 None => (Status::Unknown, None),
@@ -714,7 +720,15 @@ diff --git a/src/auth.ts b/src/auth.ts
             ..FakeGit::default()
         };
 
-        let report = build(&Workspace::new(root), &git, Options { base: Some("main") }).unwrap();
+        let report = build(
+            &Workspace::new(root),
+            &git,
+            Options {
+                base: Some("main"),
+                ..Options::default()
+            },
+        )
+        .unwrap();
 
         assert_eq!(report.base, "main");
         assert_eq!(report.merge_base, "c53e4a5f00d");

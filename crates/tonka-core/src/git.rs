@@ -5,9 +5,9 @@
 //! empty results instead of errors, so `tonka` keeps working on plain folders.
 
 use std::collections::HashSet;
-use std::io;
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 use crate::{Error, Result};
 
@@ -112,9 +112,19 @@ pub trait Git {
     /// The merge base of `HEAD` and `rev`.
     fn merge_base(&self, rev: &str) -> Result<Option<String>>;
 
-    /// A unified diff with no context lines between `rev` and the working
-    /// tree, limited to the directory git runs in, with paths relative to it.
+    /// A zero-context diff from `rev` to the working tree, or between two
+    /// commits when `rev` is a range such as `abc123..HEAD`.
     fn diff_from(&self, rev: &str) -> Result<String>;
+
+    /// An isolated copy of the HEAD files needed to scan a committed diff.
+    fn head_snapshot(&self, _paths: &[String]) -> Result<tempfile::TempDir> {
+        Err(Error::Git("cannot read the committed tree".into()))
+    }
+
+    /// Files under `path` deleted locally since HEAD, staged or unstaged.
+    fn deleted_diff(&self, _path: &str) -> Result<String> {
+        Ok(String::new())
+    }
 
     /// Untracked files that are not ignored, relative to the directory git
     /// runs in, with `/` separators.
@@ -150,6 +160,7 @@ pub trait Git {
 #[derive(Clone, Debug)]
 pub struct ShellGit {
     dir: PathBuf,
+    head_attributes: bool,
 }
 
 /// Options that make git's output the same whatever the user's config says.
@@ -164,17 +175,28 @@ const STABLE: &[&str] = &[
 
 impl ShellGit {
     pub fn new(dir: impl Into<PathBuf>) -> ShellGit {
-        ShellGit { dir: dir.into() }
+        ShellGit {
+            dir: dir.into(),
+            head_attributes: false,
+        }
+    }
+
+    // Even a diff between commits consults local .gitattributes by default.
+    // A local `-diff` rule can hide the patch that closed an item.
+    fn with_head_attributes(&self) -> Self {
+        Self {
+            dir: self.dir.clone(),
+            head_attributes: true,
+        }
     }
 
     /// Runs git and returns its output, or `None` if git is not installed.
     fn run(&self, args: &[&str]) -> Result<Option<Output>> {
-        match Command::new("git")
-            .args(STABLE)
-            .args(args)
-            .current_dir(&self.dir)
-            .output()
-        {
+        let mut git = Command::new("git");
+        if self.head_attributes {
+            git.env("GIT_ATTR_SOURCE", "HEAD");
+        }
+        match git.args(STABLE).args(args).current_dir(&self.dir).output() {
             Ok(output) => Ok(Some(output)),
             Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(err) => Err(Error::Git(format!("could not run git: {err}"))),
@@ -205,6 +227,60 @@ impl ShellGit {
     fn has_head(&self) -> Result<bool> {
         self.rev_exists("HEAD")
     }
+
+    /// Keep a single git process for the whole review and stream large blobs.
+    fn copy_blobs(&self, blobs: &[(&str, PathBuf)]) -> Result<()> {
+        let mut child = Command::new("git")
+            .args(["cat-file", "--batch"])
+            .current_dir(&self.dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .map_err(|err| Error::Git(format!("could not run git cat-file: {err}")))?;
+        let result: Result<()> = (|| {
+            let mut input = child.stdin.take().expect("piped stdin");
+            let mut output = BufReader::new(child.stdout.take().expect("piped stdout"));
+            for (oid, path) in blobs {
+                copy_blob(&mut input, &mut output, oid, path)
+                    .map_err(|err| Error::io(path, err))?;
+            }
+            Ok(())
+        })();
+        let status = child.wait().map_err(|err| Error::Git(err.to_string()))?;
+        result?;
+        if !status.success() {
+            return Err(Error::Git(format!("git cat-file exited with {status}")));
+        }
+        Ok(())
+    }
+}
+
+fn copy_blob(
+    input: &mut impl Write,
+    output: &mut impl BufRead,
+    oid: &str,
+    path: &Path,
+) -> io::Result<()> {
+    writeln!(input, "{oid}")?;
+    let mut header = String::new();
+    output.read_line(&mut header)?;
+    let size = header
+        .trim_end()
+        .strip_prefix(&format!("{oid} blob "))
+        .and_then(|size| size.parse::<u64>().ok())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid git blob header"))?;
+    std::fs::create_dir_all(path.parent().expect("snapshot file has a parent"))?;
+    let mut file = std::fs::File::create_new(path)?;
+    let copied = io::copy(&mut output.by_ref().take(size), &mut file)?;
+    let mut end = [0];
+    output.read_exact(&mut end)?;
+    if copied != size || end[0] != b'\n' {
+        return Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "incomplete git blob",
+        ));
+    }
+    Ok(())
 }
 
 /// A pathspec git must read as a path, not as a glob. A folder named `[id]`
@@ -267,7 +343,9 @@ impl Git for ShellGit {
         args.extend(max.as_deref());
         let spec = literal(path);
         args.extend(["HEAD", "--", &spec]);
-        Ok(parse_file_history(&self.stdout_or_error(&args)?))
+        Ok(parse_file_history(
+            &self.with_head_attributes().stdout_or_error(&args)?,
+        ))
     }
 
     fn path_log(&self, path: &str, max_count: Option<usize>) -> Result<Vec<Commit>> {
@@ -349,7 +427,7 @@ impl Git for ShellGit {
     }
 
     fn diff_from(&self, rev: &str) -> Result<String> {
-        self.stdout_or_error(&[
+        let args = [
             "diff",
             "--unified=0",
             "--no-ext-diff",
@@ -360,6 +438,74 @@ impl Git for ShellGit {
             "--dst-prefix=b/",
             rev,
             "--",
+        ];
+        if rev.ends_with("..HEAD") {
+            self.with_head_attributes().stdout_or_error(&args)
+        } else {
+            self.stdout_or_error(&args)
+        }
+    }
+
+    fn head_snapshot(&self, paths: &[String]) -> Result<tempfile::TempDir> {
+        let snapshot = tempfile::tempdir().map_err(|err| Error::io(std::env::temp_dir(), err))?;
+        let mut wanted = HashSet::new();
+        for path in paths {
+            let path = Path::new(path);
+            wanted.insert(path.to_owned());
+            for dir in path.ancestors().skip(1) {
+                wanted.insert(dir.join(".ignore"));
+                wanted.insert(dir.join(".gitignore"));
+            }
+        }
+
+        // Read raw blobs, not checkout filters, symlinks or submodules.
+        let tree = self.stdout_or_error(&["ls-tree", "-r", "-z", "HEAD"])?;
+        let mut blobs = Vec::new();
+        for entry in tree.split('\0').filter(|entry| !entry.is_empty()) {
+            let Some((meta, name)) = entry.split_once('\t') else {
+                return Err(Error::Git("invalid ls-tree entry".into()));
+            };
+            if !meta.starts_with("100") {
+                continue;
+            }
+            let path = Path::new(name);
+            if !wanted.contains(path) && !path.starts_with(crate::items::FILE_NAME) {
+                continue;
+            }
+            if path
+                .components()
+                .any(|part| !matches!(part, std::path::Component::Normal(_)))
+            {
+                return Err(Error::Git(format!("invalid tree path {name:?}")));
+            }
+            let oid = meta
+                .split_whitespace()
+                .last()
+                .ok_or_else(|| Error::Git("missing blob ID".into()))?;
+            blobs.push((oid, snapshot.path().join(path)));
+        }
+        if !blobs.is_empty() {
+            self.copy_blobs(&blobs)?;
+        }
+        Ok(snapshot)
+    }
+
+    fn deleted_diff(&self, path: &str) -> Result<String> {
+        if !self.has_head()? {
+            return Ok(String::new());
+        }
+        self.stdout_or_error(&[
+            "diff",
+            "--diff-filter=D",
+            "--text",
+            "--no-renames",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            "HEAD",
+            "--",
+            &literal(path),
         ])
     }
 

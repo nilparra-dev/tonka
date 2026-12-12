@@ -75,7 +75,7 @@ pub fn build(
     let scan = workspace.scan_paths(&[path.to_owned()]);
     let commits = git.path_log(path, None)?;
 
-    let items = workspace.load_items()?;
+    let items = workspace.query_items(git)?;
     let current_open: HashSet<Id> = items
         .iter()
         .flat_map(|items| items.items())
@@ -142,8 +142,8 @@ fn match_entry<'a>(
     closed: &BTreeMap<Id, ClosedItem>,
 ) -> &'a mut Match {
     matches.entry(id.clone()).or_insert_with(|| {
-        let (status, item) = match items.and_then(|items| items.get(id)) {
-            Some(item) => (Status::Open, Some(item.clone())),
+        let (status, item) = match crate::show::local_item(items, id) {
+            Some((status, item)) => (status, Some(item)),
             None => match closed.get(id) {
                 Some(closed) => (Status::Done, Some(closed.item.clone())),
                 None => (Status::Unknown, None),

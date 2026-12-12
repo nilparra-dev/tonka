@@ -51,7 +51,7 @@ An id is an area, a dash and 4 characters, like auth-7f3k.
 
 tonka show <id> [--limit N]  title, description, anchors (file:line), commits
 tonka why <file:line>        items linked to the commit; --explain checks line anchors
-tonka review [--base REF]    work in the branch against its base
+tonka review [--base REF]    includes local changes; --committed for HEAD only
 tonka resume [id]            title, description, anchors and commits; --limit N
 tonka near <path[:line]>     items anchored in the file and commits that touched it
 tonka adopt [path]           plain TODOs in comments to items; --area A; --write
@@ -65,10 +65,12 @@ tonka lint [--changed]       check anchors, TONKA/ and trailers; exit 1 on probl
 adopt paths resolve from the current folder; no path means the repo root.
 adopt reads the comment syntax of the file's language, so a TODO in a string,
 a regex or a doc comment stays. --text matches anywhere as plain text.
+Use adopt --verbose to list skipped binaries. Preview IDs can change on write.
+Use --limit N with near and review, or --limit 0 for counts only.
 
 Commit the item with its `TODO(<id>): <step>` comments. Remove each comment
-when its step is done. Commit the deletion after closing the item. On a branch
-named <id>-topic, tonka hook install adds the trailer to future commits.
+when its step is done. A closure is pending until you commit the deletion.
+On a branch named <id>-topic, tonka hook install adds the trailer to commits.
 For a squash that drops the item file, include both lines from
 `tonka show <id> --trailers` in the final commit message.
 ";
@@ -115,11 +117,15 @@ fn first<T>(rows: &[T], limit: Option<usize>) -> &[T] {
     &rows[..limit.unwrap_or(rows.len()).min(rows.len())]
 }
 
-fn with_totals(mut value: Value, limit: Option<usize>, totals: Value) -> String {
+fn with_totals(value: Value, limit: Option<usize>, totals: Value) -> String {
+    to_line(counted(value, limit, totals))
+}
+
+fn counted(mut value: Value, limit: Option<usize>, totals: Value) -> Value {
     if limit.is_some() {
         value["totals"] = totals;
     }
-    to_line(value)
+    value
 }
 
 fn remaining(shown: usize, total: usize) -> String {
@@ -329,19 +335,24 @@ pub fn adopt(report: &AdoptReport, as_json: bool) -> String {
 }
 
 /// Work related to a path or line.
-pub fn near(report: &NearReport, as_json: bool) -> String {
+pub fn near(report: &NearReport, limit: Option<usize>, as_json: bool) -> String {
+    let matches = first(&report.matches, limit);
     if as_json {
-        return to_line(json!({
-            "schema": SCHEMA,
-            "path": report.path,
-            "line": report.line,
-            "matches": report.matches.iter().map(|found| json!({
-                "id": found.id.as_str(),
-                "status": found.status.as_str(),
-                "title": found.item.as_ref().map(|item| item.title.as_str()),
-                "reasons": found.reasons.iter().map(near_reason_json).collect::<Vec<_>>(),
-            })).collect::<Vec<_>>(),
-        }));
+        return with_totals(
+            json!({
+                "schema": SCHEMA,
+                "path": report.path,
+                "line": report.line,
+                "matches": matches.iter().map(|found| counted(json!({
+                    "id": found.id.as_str(),
+                    "status": found.status.as_str(),
+                    "title": found.item.as_ref().map(|item| item.title.as_str()),
+                    "reasons": first(&found.reasons, limit).iter().map(near_reason_json).collect::<Vec<_>>(),
+                }), limit, json!({"reasons": found.reasons.len()}))).collect::<Vec<_>>(),
+            }),
+            limit,
+            json!({"matches": report.matches.len()}),
+        );
     }
 
     let mut out = String::new();
@@ -354,14 +365,15 @@ pub fn near(report: &NearReport, as_json: bool) -> String {
         }
     }
     let _ = writeln!(out, "matches {}", report.matches.len());
-    for found in &report.matches {
+    for found in matches {
         out.push('\n');
         let _ = write!(out, "{}  {}", found.id, found.status.as_str());
         if let Some(item) = &found.item {
             let _ = write!(out, "  {}", item.title);
         }
         out.push('\n');
-        for reason in &found.reasons {
+        let reasons = first(&found.reasons, limit);
+        for reason in reasons {
             match reason {
                 NearReason::AnchorLine(anchor) | NearReason::AnchorFile(anchor) => {
                     let _ = writeln!(
@@ -377,6 +389,14 @@ pub fn near(report: &NearReport, as_json: bool) -> String {
                 }
             }
         }
+        out.push_str(&remaining(reasons.len(), found.reasons.len()));
+    }
+    if limit != Some(0) && matches.len() < report.matches.len() {
+        let _ = writeln!(
+            out,
+            "\n... {} more matches",
+            report.matches.len() - matches.len()
+        );
     }
     out
 }
@@ -544,35 +564,49 @@ pub fn why(report: &tonka_core::why::Report, as_json: bool, explain: bool) -> St
 /// unlinked commits
 ///   feedbee refactor scanner
 /// ```
-pub fn review(report: &ReviewReport, as_json: bool) -> String {
+pub fn review(report: &ReviewReport, limit: Option<usize>, as_json: bool) -> String {
+    let items = first(&report.items, limit);
+    let unlinked = first(&report.unlinked, limit);
+    let added: usize = report.items.iter().map(|item| item.added.len()).sum();
+    let removed: usize = report.items.iter().map(|item| item.removed.len()).sum();
     if as_json {
-        return to_line(json!({
-            "schema": SCHEMA,
-            "base": report.base,
-            "merge_base": report.merge_base,
-            "commits": report.commits.iter().map(|commit| json!({
-                "hash": commit.hash,
-                "subject": commit.subject,
-                "work": commit.work,
-            })).collect::<Vec<_>>(),
-            "items": report.items.iter().map(|item| json!({
-                "id": item.id.as_str(),
-                "status": item.status.as_str(),
-                "title": item.item.as_ref().map(|item| item.title.as_str()),
-                "change": item.change.map(ItemChange::as_str),
-                "anchors": {
-                    "added": anchors_json(&item.added),
-                    "removed": anchors_json(&item.removed),
-                },
-                "commits": item.commits.iter().map(commit_ref_json).collect::<Vec<_>>(),
-            })).collect::<Vec<_>>(),
-            "unlinked": report.unlinked.iter().map(commit_ref_json).collect::<Vec<_>>(),
-        }));
+        return with_totals(
+            json!({
+                "schema": SCHEMA,
+                "base": report.base,
+                "merge_base": report.merge_base,
+                "commits": first(&report.commits, limit).iter().map(|commit| json!({
+                    "hash": commit.hash,
+                    "subject": commit.subject,
+                    "work": commit.work,
+                })).collect::<Vec<_>>(),
+                "items": items.iter().map(|item| counted(json!({
+                    "id": item.id.as_str(),
+                    "status": item.status.as_str(),
+                    "title": item.item.as_ref().map(|item| item.title.as_str()),
+                    "change": item.change.map(ItemChange::as_str),
+                    "anchors": {
+                        "added": anchors_json(first(&item.added, limit)),
+                        "removed": anchors_json(first(&item.removed, limit)),
+                    },
+                    "commits": first(&item.commits, limit).iter().map(commit_ref_json).collect::<Vec<_>>(),
+                }), limit, json!({
+                    "anchors": {"added": item.added.len(), "removed": item.removed.len()},
+                    "commits": item.commits.len(),
+                }))).collect::<Vec<_>>(),
+                "unlinked": unlinked.iter().map(commit_ref_json).collect::<Vec<_>>(),
+            }),
+            limit,
+            json!({
+                "items": report.items.len(),
+                "commits": report.commits.len(),
+                "unlinked": report.unlinked.len(),
+                "anchors": {"added": added, "removed": removed},
+            }),
+        );
     }
 
     let short = &report.merge_base[..report.merge_base.len().min(7)];
-    let added: usize = report.items.iter().map(|item| item.added.len()).sum();
-    let removed: usize = report.items.iter().map(|item| item.removed.len()).sum();
     let mut out = String::new();
     let _ = writeln!(out, "base {}  merge-base {short}", report.base);
     let _ = writeln!(
@@ -583,7 +617,10 @@ pub fn review(report: &ReviewReport, as_json: bool) -> String {
         report.unlinked.len()
     );
 
-    for item in &report.items {
+    if limit == Some(0) {
+        return out;
+    }
+    for item in items {
         out.push('\n');
         let _ = write!(out, "{}  {}", item.id, item.status.as_str());
         if let Some(found) = &item.item {
@@ -600,7 +637,7 @@ pub fn review(report: &ReviewReport, as_json: bool) -> String {
                 item.added.len(),
                 item.removed.len()
             );
-            for anchor in &item.added {
+            for anchor in first(&item.added, limit) {
                 let _ = writeln!(
                     out,
                     "    + {}:{}  {}",
@@ -609,7 +646,7 @@ pub fn review(report: &ReviewReport, as_json: bool) -> String {
                     anchor_label(anchor)
                 );
             }
-            for anchor in &item.removed {
+            for anchor in first(&item.removed, limit) {
                 let _ = writeln!(
                     out,
                     "    - {}:{}  {}",
@@ -621,18 +658,22 @@ pub fn review(report: &ReviewReport, as_json: bool) -> String {
         }
         if !item.commits.is_empty() {
             let _ = writeln!(out, "  commits {}", item.commits.len());
-            for commit in &item.commits {
+            for commit in first(&item.commits, limit) {
                 let _ = writeln!(out, "    {} {}", commit.hash, commit.subject);
             }
         }
     }
 
-    if !report.unlinked.is_empty() {
+    if items.len() < report.items.len() {
+        let _ = writeln!(out, "\n... {} more items", report.items.len() - items.len());
+    }
+    if !unlinked.is_empty() {
         out.push('\n');
         out.push_str("unlinked commits\n");
-        for commit in &report.unlinked {
+        for commit in unlinked {
             let _ = writeln!(out, "  {} {}", commit.hash, commit.subject);
         }
+        out.push_str(&remaining(unlinked.len(), report.unlinked.len()));
     }
     out
 }

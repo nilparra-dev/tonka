@@ -165,6 +165,28 @@ fn new_at_the_root_uses_the_repo_name() {
 }
 
 #[test]
+fn stdout_failure_exits_with_an_environment_error() {
+    let repo = Repo::plain();
+    // Rust treats EBADF on Unix stdout as a missing descriptor and ignores
+    // the write. An unconnected datagram socket gives a real write error.
+    #[cfg(unix)]
+    let sink = std::os::fd::OwnedFd::from(std::os::unix::net::UnixDatagram::unbound().unwrap());
+    #[cfg(not(unix))]
+    let sink = {
+        repo.write("output", "");
+        std::fs::File::open(repo.path().join("output")).unwrap()
+    };
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_tonka"))
+        .current_dir(repo.path())
+        .args(["help", "agents"])
+        .stdout(sink)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("cannot write output"));
+}
+
+#[test]
 fn new_errors() {
     let repo = Repo::git_init();
 

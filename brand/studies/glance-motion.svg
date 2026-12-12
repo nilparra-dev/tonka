@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 320" width="960" height="320" role="img" aria-labelledby="name description">
+  <title id="name">Glance, a motion study for tonka</title>
+  <desc id="description">Two eyes wake up and look to the right. The parentheses part to reveal cli-y49w, the work ID for tonka adopt.</desc>
+  <style>
+    .id { opacity: 0 }
+    @media (prefers-reduced-motion: no-preference) {
+      .left, .right, .eyes, .look, .id {
+        animation: 6s cubic-bezier(.33,0,.18,1) infinite;
+      }
+      .left { animation-name: open-left }
+      .right { animation-name: open-right }
+      .eyes { animation-name: wake; transform-origin: 50px 47px }
+      .look { animation-name: glance }
+      .id { animation-name: reveal }
+    }
+    @keyframes wake {
+      0%, 8%, 99%, 100% { transform: scaleY(.1) }
+      11%, 30%, 33%, 43%, 84%, 96% { transform: scaleY(1) }
+      31.5% { transform: scaleY(.07) }
+      46%, 80% { transform: scaleY(0) }
+    }
+    @keyframes glance {
+      0%, 15%, 87%, 100% { transform: translate(-3px,3px) }
+      19%, 84% { transform: none }
+    }
+    @keyframes open-left {
+      0%, 45%, 82%, 100% { transform: none }
+      54%, 73% { transform: translateX(-99px) }
+    }
+    @keyframes open-right {
+      0%, 45%, 82%, 100% { transform: none }
+      54%, 73% { transform: translateX(99px) }
+    }
+    @keyframes reveal {
+      0%, 50%, 76%, 100% { opacity: 0 }
+      55%, 72% { opacity: 1 }
+    }
+  </style>
+  <rect width="960" height="320" fill="#000"/>
+  <g transform="translate(380 60) scale(2)" fill="#f3f3f0">
+    <path class="left" d="M30 11H39C24 22 17 35 17 50S24 78 39 89H30C26 89 23 88 20 86C8 78 1 65 1 50S8 22 20 14C23 12 26 11 30 11Z"/>
+    <path class="right" d="M70 11H61C76 22 83 35 83 50S76 78 61 89H70C74 89 77 88 80 86C92 78 99 65 99 50S92 22 80 14C77 12 74 11 70 11Z"/>
+    <g class="look">
+      <g class="eyes">
+        <ellipse cx="41" cy="47" rx="7" ry="12"/>
+        <ellipse cx="65" cy="47" rx="7" ry="12"/>
+      </g>
+    </g>
+    <text class="id" x="50" y="61" text-anchor="middle" font-family="'Commit Mono', ui-monospace, Consolas, monospace" font-size="39" textLength="187.2" lengthAdjust="spacingAndGlyphs">cli-y49w</text>
+  </g>
+</svg>

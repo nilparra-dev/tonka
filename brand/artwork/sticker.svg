@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48mm" height="48mm" viewBox="0 0 48 48" fill="#000000">
+  <title>tonka / sticker proof</title>
+  <circle cx="24" cy="24" r="24"/>
+  <g transform="translate(8 8)" fill="#fff">
+  <path id="left" d="M6 4H12V8H8V12H4V20H8V24H12V28H6V24H2V20H0V12H2V8H6Z"/>
+  <path id="right" d="M26 4H20V8H24V12H28V20H24V24H20V28H26V24H30V20H32V12H30V8H26Z"/>
+  <path id="eyes" d="M12 11H14V12H15V17H14V18H12V17H11V12H12Z M20 11H22V12H23V17H22V18H20V17H19V12H20Z"/>
+  </g>
+</svg>

@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 56" width="960" height="336" role="img" aria-labelledby="name description">
+  <title id="name">Glance v2 / tonka</title>
+  <desc id="description">Pixel eyes follow a line, blink and meet to form a cursor. The cursor types cli-y49w inside the parentheses. They close and the eyes smile.</desc>
+  <style>
+    .type, .cursor, .smile { opacity: 0 }
+    @media (prefers-reduced-motion: no-preference) {
+      .left, .right, .look, .eyes, .first, .second, .cursor, .type, .paper, .smile {
+        animation: 8s cubic-bezier(.35,0,.2,1) infinite;
+      }
+      .left { animation-name: spread-left }
+      .right { animation-name: spread-right }
+      .look { animation-name: look }
+      .eyes { animation-name: blink; transform-origin: 17px 14.5px }
+      .first { animation-name: meet-left }
+      .second { animation-name: meet-right }
+      .cursor { animation-name: cursor }
+      .type { animation-name: type }
+      .paper { animation-name: write; animation-timing-function: steps(8,end) }
+      .smile { animation-name: smile; transform-origin: 16px 16px }
+    }
+
+    @keyframes look {
+      0%, 8%, 93%, 100% { transform: none }
+      11%, 18% { transform: translate(-3px,1px) }
+      21%, 29% { transform: translate(1px,0) }
+      33%, 90% { transform: translate(-1px,1.5px) }
+    }
+    @keyframes blink {
+      0%, 6%, 8%, 26%, 28%, 33%, 90%, 100% { transform: scaleY(1) }
+      7%, 27% { transform: scaleY(.18) }
+      35%, 84% { transform: scaleY(0) }
+    }
+    @keyframes meet-left {
+      0%, 32%, 84%, 100% { transform: none }
+      35%, 78% { transform: translateX(4px) }
+    }
+    @keyframes meet-right {
+      0%, 32%, 84%, 100% { transform: none }
+      35%, 78% { transform: translateX(-4px) }
+    }
+    @keyframes spread-left {
+      0%, 35%, 80%, 100% { transform: none }
+      42% { transform: translateX(-37px) }
+      45%, 70% { transform: translateX(-36px) }
+      77% { transform: translateX(1px) }
+    }
+    @keyframes spread-right {
+      0%, 35%, 80%, 100% { transform: none }
+      42% { transform: translateX(37px) }
+      45%, 70% { transform: translateX(36px) }
+      77% { transform: translateX(-1px) }
+    }
+
+    /* Each character advances the cover and caret by one 9-unit cell. */
+    @keyframes cursor {
+      0%, 34%, 61%, 64%, 68%, 100% { opacity: 0 }
+      35%, 60.5%, 64.5%, 67.5% { opacity: 1 }
+    }
+    @keyframes type {
+      0%, 43%, 70%, 100% { opacity: 0 }
+      44%, 67% { opacity: 1 }
+    }
+    @keyframes write {
+      0%, 35%, 80%, 100% { transform: translateX(35px); animation-timing-function: cubic-bezier(.35,0,.2,1) }
+      43%, 44% { transform: translateX(0) }
+      58%, 70% { transform: translateX(72px) }
+    }
+    @keyframes smile {
+      0%, 76%, 86%, 100% { opacity: 0; transform: scaleY(0) }
+      79%, 84% { opacity: 1; transform: scaleY(1) }
+    }
+  </style>
+  <rect width="160" height="56" fill="#000"/>
+  <g transform="translate(64 12)" fill="#f3f3f0">
+    <path class="left" d="M6 4H12V8H8V12H4V20H8V24H12V28H6V24H2V20H0V12H2V8H6Z"/>
+    <path class="right" d="M26 4H20V8H24V12H28V20H24V24H20V28H26V24H30V20H32V12H30V8H26Z"/>
+    <g class="look">
+      <g class="eyes">
+        <path class="first" d="M12 11H14V12H15V17H14V18H12V17H11V12H12Z"/>
+        <path class="second" d="M20 11H22V12H23V17H22V18H20V17H19V12H20Z"/>
+      </g>
+    </g>
+    <path class="smile" d="M9 17V14H10V13H14V14H15V17H13V15H11V17Z M17 17V14H18V13H22V14H23V17H21V15H19V17Z"/>
+    <g class="type">
+      <text x="-20" y="20.5" font-family="'Commit Mono', ui-monospace, Consolas, monospace" font-size="15" textLength="72" lengthAdjust="spacingAndGlyphs" fill="#fff">cli-y49w</text>
+      <clipPath id="line"><rect x="-20" y="7" width="72" height="18"/></clipPath>
+      <g clip-path="url(#line)">
+        <rect class="paper" x="-20" y="7" width="72" height="18" fill="#000"/>
+      </g>
+    </g>
+    <g class="paper">
+      <rect class="cursor" x="-19.6" y="10" width="1.2" height="12"/>
+    </g>
+  </g>
+</svg>

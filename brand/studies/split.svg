@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="#000">
+  <title>tonka / Split</title>
+  <path id="left" fill-rule="evenodd" d="M45 10V86C18 86 0 70 0 48S18 10 45 10ZM22 40V56A6 6 0 0 0 34 56V40A6 6 0 0 0 22 40Z"/>
+  <path id="right" fill-rule="evenodd" d="M55 14V90C82 90 100 74 100 52S82 14 55 14ZM78 40V56A6 6 0 0 1 66 56V40A6 6 0 0 1 78 40Z"/>
+</svg>

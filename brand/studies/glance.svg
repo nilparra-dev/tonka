@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="#000">
+  <title>tonka / Glance</title>
+  <path id="left" d="M30 11H39C24 22 17 35 17 50S24 78 39 89H30C26 89 23 88 20 86C8 78 1 65 1 50S8 22 20 14C23 12 26 11 30 11Z"/>
+  <path id="right" d="M70 11H61C76 22 83 35 83 50S76 78 61 89H70C74 89 77 88 80 86C92 78 99 65 99 50S92 22 80 14C77 12 74 11 70 11Z"/>
+  <ellipse id="eye-left" cx="41" cy="47" rx="7" ry="12"/>
+  <ellipse id="eye-right" cx="65" cy="47" rx="7" ry="12"/>
+</svg>

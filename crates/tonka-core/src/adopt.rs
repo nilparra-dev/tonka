@@ -499,10 +499,12 @@ fn title_from(text: &str) -> Option<String> {
             break;
         }
     }
-    let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    // The item format uses ` | ` to separate the description.
-    // TODO(items-n1gf): Normalize standalone pipes at the edges too.
-    let title = collapsed.replace(" | ", " - ");
+    // A standalone pipe separates the description in an item file.
+    let title = text
+        .split_whitespace()
+        .map(|word| if word == "|" { "-" } else { word })
+        .collect::<Vec<_>>()
+        .join(" ");
     (!title.is_empty()).then_some(title)
 }
 

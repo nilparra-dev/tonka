@@ -57,6 +57,8 @@ $ git commit -m "Validate WebAuthn challenge" -m "Work: auth-7f3k"
 
 `tonka done` refuses while anchors remain or the item has uncommitted changes. If you mean to throw away the uncommitted item text, use `tonka done <id> --discard`. Git cannot recover a task that was never committed.
 
+If you revert a closure and run `done` again, Tonka ignores the reverted closure. The item appears in `ls --done` again once you commit the new deletion.
+
 ### Why was this line written?
 
 `tonka why` shows the items linked to the commit that last changed a line. If that commit covered several tasks, the links alone cannot tell you which one motivated the line.
@@ -176,6 +178,7 @@ would adopt 1 item in 1 file
 
 - The path defaults to the repository root and takes a file or a directory. A relative path resolves from the directory the command runs in, so `tonka adopt .` inside a subfolder adopts only that folder. `--area` sets the area prefix for every new item; without it the area comes from each file's path, so `packages/auth/...` becomes `auth`.
 - Only uppercase plain `TODO` is adopted. `TODO(...)`, `FIXME` and `HACK` are left alone.
+- `adopt` replaces each standalone `|` with `-` in the item title and keeps the original comment text.
 - Only a `TODO` inside a comment is adopted. A `TODO` in a string, a template, a regex or an identifier is code and stays as it is, and so is prose in a documentation comment (`///`, `//!`, JSDoc) or in Markdown text.
 - The comment syntax comes from the file's language: Rust, C-family, JavaScript and TypeScript, Go, Java, PHP, Python, Ruby, shell, YAML and TOML, SQL, CSS, Lua, HTML and Markdown, PowerShell and Make. A file in a format it does not read is skipped, and the run says how many and which; pass `--text` to scan every file as plain text, as earlier versions did.
 - Line endings and UTF-8/UTF-16 BOM encodings are preserved. A CRLF file stays CRLF, and a file without a final newline keeps it that way.
@@ -225,7 +228,9 @@ TONKA/
 
 One file per open item, named by its ID. The README's first line is the format version. `tonka new` writes a file, `tonka done` deletes it, and git keeps the history. Different items are different paths, so two branches that add or close different items merge cleanly.
 
-The format is deliberately one line per item. Longer descriptions belong in a PR or an ADR.
+The first line of `TONKA/README` must be `# tonka 2`. `tonka init` creates a missing README but refuses to overwrite an existing one with an invalid header.
+
+Each item fits on one line. A standalone `|` separates the description, so `tonka new` rejects it anywhere in a title. Titles like `a|b` are valid. Longer descriptions belong in a PR or an ADR.
 
 ## Checks
 

@@ -184,6 +184,54 @@ fn new_errors() {
 }
 
 #[test]
+fn new_rejects_a_leading_separator_before_writing() {
+    let repo = Repo::git_init();
+    let run = repo.tonka(&["new", "| test"]);
+    assert_eq!(run.code, 2, "{}", run.stdout);
+    assert!(run.stderr.contains("title"), "{}", run.stderr);
+    assert!(!repo.path().join("TONKA").exists());
+}
+
+#[test]
+fn new_rejects_a_trailing_separator_before_an_owner() {
+    let repo = Repo::git_init();
+    let run = repo.tonka(&["new", "Fix |", "--owner", "nil"]);
+    assert_eq!(run.code, 2, "{}", run.stdout);
+    assert!(run.stderr.contains("title"), "{}", run.stderr);
+    assert!(!repo.path().join("TONKA").exists());
+}
+
+#[test]
+fn writes_refuse_an_existing_readme_without_a_version() {
+    let repo = Repo::git_init();
+    repo.write("TONKA/README", "Keep this note.\n");
+    repo.write("AGENTS.md", "Project rules\n");
+    repo.write("lib.rs", "// TODO: check input\n");
+    for args in [&["init"][..], &["new", "First"], &["adopt", "--write"]] {
+        let run = repo.tonka(args);
+        assert_eq!(run.code, 2, "{args:?}: {}", run.stdout);
+        assert!(run.stderr.contains("TONKA/README"), "{}", run.stderr);
+        assert!(run.stderr.contains("# tonka 2"), "{}", run.stderr);
+        assert!(repo.item_ids().is_empty());
+        assert_eq!(repo.read("TONKA/README"), "Keep this note.\n");
+        assert_eq!(repo.read("AGENTS.md"), "Project rules\n");
+        assert_eq!(repo.read("lib.rs"), "// TODO: check input\n");
+    }
+}
+
+#[test]
+fn new_initializes_an_empty_directory_without_a_readme() {
+    let repo = Repo::git_init();
+    std::fs::create_dir(repo.path().join("TONKA")).unwrap();
+    assert_eq!(repo.tonka(&["new", "| test"]).code, 2);
+    assert!(!repo.path().join("TONKA/README").exists());
+    let run = repo.tonka(&["new", "First"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(repo.read("TONKA/README"), tonka_core::items::README_CONTENT);
+    assert_eq!(repo.tonka(&["lint"]).code, 0);
+}
+
+#[test]
 fn init_creates_items_and_agents() {
     let repo = Repo::git_init();
     let run = repo.tonka(&["init"]);

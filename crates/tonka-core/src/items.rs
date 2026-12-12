@@ -48,11 +48,11 @@ impl Item {
         if title.is_empty() {
             return Err(Error::invalid("the title is empty"));
         }
-        // TODO(items-n1gf): Check the separator at both title boundaries.
-        if title.contains(DESCRIPTION_SEPARATOR) {
-            return Err(Error::invalid(format!(
-                "the title can't contain {DESCRIPTION_SEPARATOR:?}, it separates the description"
-            )));
+        // The spaces around the title can also turn a pipe into a separator.
+        if title.split(' ').any(|word| word == "|") {
+            return Err(Error::invalid(
+                "the title can't contain a standalone '|', it separates the description",
+            ));
         }
         let owners = owners
             .iter()
@@ -108,6 +108,12 @@ impl Item {
             .collect::<Vec<_>>()
             .join(" ")
     }
+}
+
+/// The ID named by a top-level `TONKA/<id>` path.
+pub(crate) fn item_id_from_path(path: &str) -> Option<Id> {
+    let (dir, file) = path.split_once('/')?;
+    (dir == FILE_NAME).then(|| Id::parse(file)).flatten()
 }
 
 /// Parses one item line, without its line ending.
@@ -422,6 +428,18 @@ mod tests {
             "auth-7f3k  Passkey login  @nil @ana  | Store credentials."
         );
         assert_eq!(parse_item_line(&line).unwrap(), item);
+    }
+
+    #[test]
+    fn pipes_inside_words_preserve_all_item_fields() {
+        for title in ["|test", "Fix|", "a|b", "a || b", "use @nil |flag"] {
+            for owners in [vec![], vec!["nil".into(), "ana".into()]] {
+                for description in [None, Some("before | after")] {
+                    let item = Item::new(id("auth-7f3k"), title, &owners, description).unwrap();
+                    assert_eq!(parse_item_line(&item.to_line()).unwrap(), item);
+                }
+            }
+        }
     }
 
     #[test]

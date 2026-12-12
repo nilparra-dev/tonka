@@ -83,8 +83,10 @@ impl ItemChange {
 /// Reviews the current branch against `options.base`.
 pub fn build(workspace: &Workspace, git: &dyn Git, options: Options<'_>) -> Result<Report> {
     let base = check::with_shallow_hint(git, changes::resolve_base(git, options.base))?;
-    let (merge_base, diff, changed) =
-        check::with_shallow_hint(git, changes::changed_since_with_diff(git, &base))?;
+    let (merge_base, _, changed) = check::with_shallow_hint(
+        git,
+        changes::changed_since_with_diff(git, &base, workspace.root()),
+    )?;
 
     let items = workspace.load_items()?;
     let current_open: HashSet<Id> = items
@@ -114,7 +116,15 @@ pub fn build(workspace: &Workspace, git: &dyn Git, options: Options<'_>) -> Resu
         .filter(|anchor| changed.contains(&anchor.path, anchor.line))
         .cloned()
         .collect();
-    let removed = removed_anchors(&diff);
+    // A removed line only counts when the scanner would read that file: the
+    // same ignore rules must apply to both sides of the diff. A deleted file
+    // has no working copy left to walk, and removing its anchors is a change
+    // worth reporting.
+    let tracked: HashSet<&str> = scan.files.iter().map(String::as_str).collect();
+    let removed: Vec<Anchor> = removed_anchors(changed.removed())
+        .into_iter()
+        .filter(|anchor| changed.is_removed(&anchor.path) || tracked.contains(anchor.path.as_str()))
+        .collect();
 
     let changes = item_changes(&changed, items.as_ref());
     let items = assemble(
@@ -143,9 +153,9 @@ pub fn build(workspace: &Workspace, git: &dyn Git, options: Options<'_>) -> Resu
 }
 
 /// The anchors on the lines `diff` removed, with their base line numbers.
-fn removed_anchors(diff: &str) -> Vec<Anchor> {
-    let mut anchors: Vec<Anchor> = changes::removed_lines(diff)
-        .into_iter()
+fn removed_anchors(removed: &[changes::RemovedLine]) -> Vec<Anchor> {
+    let mut anchors: Vec<Anchor> = removed
+        .iter()
         .flat_map(|line| scan::anchors_in_line(&line.path, line.line, &line.text))
         .collect();
     anchors.sort_by(|a, b| (&a.path, a.line, a.column).cmp(&(&b.path, b.line, b.column)));

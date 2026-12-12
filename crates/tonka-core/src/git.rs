@@ -91,6 +91,12 @@ pub trait Git {
     /// The content of `path` at `rev`, or `None` if it doesn't exist there.
     fn show_file(&self, rev: &str, path: &str) -> Result<Option<String>>;
 
+    /// The raw bytes of `path` at `rev`, or `None` if it doesn't exist there.
+    /// Needed for files git calls binary and Tonka still reads, such as UTF-16.
+    fn show_file_bytes(&self, rev: &str, path: &str) -> Result<Option<Vec<u8>>> {
+        Ok(self.show_file(rev, path)?.map(String::into_bytes))
+    }
+
     /// True if `path` has any commit in the history reachable from `HEAD`.
     fn path_has_history(&self, path: &str) -> Result<bool>;
 
@@ -277,6 +283,16 @@ impl Git for ShellGit {
             return Ok(None);
         }
         self.stdout_if_ok(&["show", &format!("{rev}:./{path}")])
+    }
+
+    fn show_file_bytes(&self, rev: &str, path: &str) -> Result<Option<Vec<u8>>> {
+        if !self.has_head()? {
+            return Ok(None);
+        }
+        Ok(self
+            .run(&["show", &format!("{rev}:./{path}")])?
+            .filter(|output| output.status.success())
+            .map(|output| output.stdout))
     }
 
     fn path_has_history(&self, path: &str) -> Result<bool> {

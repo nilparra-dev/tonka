@@ -104,6 +104,8 @@ unlinked commits
 
 `--base` takes any branch or commit and defaults to the default branch, resolved the same way as `tonka lint --changed`. The command is read-only and exits 0 even when it finds something; `tonka lint --changed` is the pass/fail check.
 
+Both sides of the diff follow the scanner: anchors are counted only in files Tonka would read, so an ignored file is not reported as an addition or as a removal. A file deleted by the branch still reports the anchors it took with it. A file git calls binary but Tonka can decode, such as UTF-16 with a BOM, is compared line by line, so `review` and `lint --changed` see the same anchors a full scan does.
+
 ### Resume an item
 
 `tonka resume` gives the compact context for a new session on one item: status, title, description, pending anchors, the latest commits and, for a done item, the commit that closed it. The output is bounded, so an item with a long history does not fill the session's context.

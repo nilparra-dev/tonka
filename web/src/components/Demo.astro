@@ -1,0 +1,132 @@
+---
+import glance from "../../../brand/motion/glance.svg?raw";
+import still from "../../../brand/logo/glance-light.svg?url";
+
+// The landing page controls the SVG's timing alongside the two files.
+const demoGlance = glance.replace("@media (prefers-reduced-motion: no-preference)", "@media all");
+
+// These lines illustrate the task. The trace uses the committed implementation.
+const stories = [
+  {
+    command: "adopt", id: "cli-y49w", title: "Add tonka adopt for plain TODOs",
+    core: {
+      line: 494, todo: "insert the ID", done: "new_content.push_str(id.as_str());",
+      before: [
+        "for (index, todo) in line_todos.iter().enumerate() {",
+        "    let id = &ids[start + index];",
+        "    new_content.push_str(&content[last..todo.offset + 4]);",
+        "    new_content.push('(');",
+      ],
+      after: ["    new_content.push(')');", "    last = todo.offset + 4;", "}"],
+    },
+    cli: {
+      line: 397, todo: "run adopt", done: "let report = adopt::run(",
+      before: ["        None => None,", "    };"],
+      after: ["        &workspace,", "        &git,", "        adopt::Options {"],
+    },
+  },
+  {
+    command: "near", id: "cli-y5d0", title: "Add tonka near for path context",
+    core: {
+      line: 124, todo: "sort reasons by rank", done: "entry.reasons.sort_by_key(Reason::rank);",
+      before: ["let mut matches: Vec<Match> = matches.into_values().collect();", "for entry in &mut matches {"],
+      after: ["}", "matches.sort_by_key(|entry| entry.reasons.first().map_or(3, Reason::rank));"],
+    },
+    cli: {
+      line: 390, todo: "print matches", done: "emit(&output::near(&report, json));",
+      before: ["    let report = near::build(&workspace, &git, &path, line)?;", "    warn(&report.warnings);"],
+      after: ["}", "Command::Adopt { path, area, write } => {"],
+    },
+  },
+  {
+    command: "review", id: "cli-4p9d", title: "Add tonka review for a branch against its base",
+    core: {
+      line: 117, todo: "find removals", done: "let removed = removed_anchors(&diff);",
+      before: ["    .cloned()", "    .collect();"],
+      after: ["", "let changes = item_changes(&changed, items.as_ref());"],
+    },
+    cli: {
+      line: 346, todo: "build report", done: "let report = review::build(",
+      before: ["}", "Command::Review { base } => {"],
+      after: ["        &workspace,", "        &git,", "        review::Options {"],
+    },
+  },
+];
+---
+
+<div class="field" aria-hidden="true">
+  {stories.map(({ command, id, title, core, cli }) => (
+    <div class="story" id={command} hidden={command !== "adopt"}>
+      {[core, cli].map(({ line, before, todo, done, after }, index) => (
+        <div class:list={["snippet", index ? "cli" : "core"]}>
+          <div class="filename">{index ? "main.rs" : `${command}.rs`}</div>
+          {before.map((text, i) => <div><i>{line - before.length + i}</i>{text}</div>)}
+          <div class="active">
+            <i>{line}</i>{"    "}<span class="line">
+              <span class="comment">// TODO<b>({id})</b>: {todo}</span>
+              <span class="solution">{done}</span>
+            </span>
+          </div>
+          {after.map((text, i) => <div><i>{line + 1 + i}</i>{text}</div>)}
+        </div>
+      ))}
+      <div class="output">
+        <div class="preview">$ tonka adopt<br />would adopt 1 item in 1 file</div>
+        <div class="plan">$ tonka adopt --write --area cli<br />adopted 1 item in 1 file</div>
+        <div class="show">$ tonka show {id}<br />anchors 2   {command}.rs:{core.line}   main.rs:{cli.line}</div>
+        <div class="one">$ tonka show {id}<br />anchors 1   main.rs:{cli.line}</div>
+        <div class="zero">$ tonka show {id}<br />anchors 0</div>
+        <div class="done">$ tonka done {id}<br />{id} done</div>
+        <div class="result">$ tonka why crates/tonka-core/src/{command}.rs:{core.line}<br />{id}  <span>{title}  </span>(done)</div>
+      </div>
+      <div class="git">
+        <div class="record">$ git add TONKA/{id}<br />$ git commit -m "Track {command}"</div>
+        <div class="commit">feat(cli): add {command} command<br />Work: <b>{id}</b></div>
+      </div>
+    </div>
+  ))}
+  <svg class="flight" width="100%" height="100%" fill="currentColor">
+    <g class="cursor-head">
+      <rect class="caret" x="-2.5" y="-7" width="5" height="14" />
+      <path class="spark" d="M-2 -12H2V-5H5V-2H10V2H5V5H2V12H-2V5H-5V2H-10V-2H-5V-5H-2Z"/>
+    </g>
+    <g class="burst">
+      {Array.from({ length: 10 }, () => <rect x="-2" y="-2" width="4" height="4" />)}
+    </g>
+  </svg>
+</div>
+<div class="glance" aria-hidden="true">
+  <div class="actor">
+    <Fragment set:html={demoGlance} />
+    <svg class="limbs" viewBox="0 0 160 56" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round">
+      <defs>
+        <linearGradient id="flush" x2="0" y2="1">
+          <stop class="forehead" />
+          <stop class="cheeks" offset=".78" />
+        </linearGradient>
+      </defs>
+      <g transform="translate(80 28)">
+        <g class="legs">
+          <path class="foot-l" />
+          <path class="foot-r" />
+        </g>
+        {["left", "right"].map(side => (
+          <g class={`arm-${side}`}>
+            <path class="sleeve" />
+            <g class="hand">
+              <path class="palm" stroke="none" fill="currentColor"
+                d="M-.35 -.52C.5 -.65 .66 -1.9 1.86 -2.06Q2.7 -2.2 3.36 -1.76Q3.86 -.22 3.12 1.9C1.37 2.17 .84 .69 -.35 .52Z" />
+              <path class="fingers" stroke-width=".94" />
+            </g>
+          </g>
+        ))}
+        <g class="parcel" stroke="none" fill="currentColor">
+          <rect x="-1.5" y="-4" width="3" height="8" />
+        </g>
+        <path class="click-rays" d="M-5 -5l-2 -2M5 -5l2 -2M5 5l2 2M-5 5l-2 2" />
+        <path class="sweat" fill="currentColor" stroke="none" d="M0 -3Q2 0 2 1a2 2 0 0 1-4 0Q-2 0 0 -3" />
+      </g>
+    </svg>
+  </div>
+  <img src={still} alt="" width="80" height="80" />
+</div>

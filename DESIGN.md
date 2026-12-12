@@ -238,7 +238,9 @@ It rewrites other people's code, so it is careful by default.
 - Dry run unless `--write` is passed. The dry run prints one line per item and the exact unified diff. `--write` creates the item files and rewrites the TODOs, and prints no diff.
 - Only uppercase plain `TODO` is adopted. `TODO(...)`, `FIXME` and `HACK` are left alone, so a malformed anchor is never rewritten.
 - The area comes from `--area` or from the path (`packages/auth/...` becomes `auth`).
-- Line endings and encoding are preserved. CRLF files stay CRLF, and UTF-8 and UTF-16 BOMs survive.
+- Line endings and encoding are preserved. CRLF files stay CRLF, UTF-8 and UTF-16 BOMs survive, and a missing final newline stays missing.
+- Each source is replaced through a temporary file in the same folder, so a reader sees the old bytes or the new ones and never a truncated file. A failed run puts back the sources it wrote and removes the items it created, but only where the bytes are still its own: a file edited in the meantime is kept, named in the error, and left for the user to review.
+- Item files are written before the sources. A run killed in between leaves items without anchors, which is harmless; the reverse order would leave anchors pointing at items that do not exist.
 - It only rewrites `TODO` inside a real comment. Strings, templates, regexes and identifiers are code, and so are documentation comments and Markdown text. The language comes from the file extension; a format it does not read is skipped with one warning, and `--text` restores the older textual search for it.
 - IDs are generated per run, so a later `--write` can use different suffixes than the dry run.
 - No commit. The new item files and the rewritten sources stay in the working tree for review.

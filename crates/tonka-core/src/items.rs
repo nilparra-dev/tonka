@@ -92,6 +92,13 @@ impl Item {
         line
     }
 
+    /// The exact bytes of the item's file: the line and one `\n`.
+    pub fn file_bytes(&self) -> Vec<u8> {
+        let mut bytes = self.to_line().into_bytes();
+        bytes.push(b'\n');
+        bytes
+    }
+
     /// Owners as written in the file: `@nil @ana`.
     pub fn owners_display(&self) -> String {
         self.owners

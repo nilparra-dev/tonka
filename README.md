@@ -172,7 +172,9 @@ would adopt 1 item in 1 file
 - Only uppercase plain `TODO` is adopted. `TODO(...)`, `FIXME` and `HACK` are left alone.
 - Only a `TODO` inside a comment is adopted. A `TODO` in a string, a template, a regex or an identifier is code and stays as it is, and so is prose in a documentation comment (`///`, `//!`, JSDoc) or in Markdown text.
 - The comment syntax comes from the file's language: Rust, C-family, JavaScript and TypeScript, Go, Java, PHP, Python, Ruby, shell, YAML and TOML, SQL, CSS, Lua, HTML and Markdown, PowerShell and Make. A file in a format it does not read is skipped, and the run says how many and which; pass `--text` to scan every file as plain text, as earlier versions did.
-- Line endings and UTF-8/UTF-16 BOM encodings are preserved. A CRLF file stays CRLF.
+- Line endings and UTF-8/UTF-16 BOM encodings are preserved. A CRLF file stays CRLF, and a file without a final newline keeps it that way.
+- Each file is replaced through a temporary in the same folder, so a reader never sees a half-written file and a failed run puts back what it wrote. A file that someone edits after the rewrite is kept and named in the error: undoing it would throw that edit away, so review its anchors and run `tonka adopt` again.
+- Item files are written before the sources. If the process dies in between, the items exist without anchors: nothing is lost, and running `tonka adopt` again finishes the job. The order is deliberate, so a killed run never leaves an anchor pointing at a missing item.
 - IDs are generated per run, so a later `--write` can use different suffixes than the dry run; the shape of the diff stays the same.
 - No commit is made. Review the diff and the new item files, then commit when ready.
 

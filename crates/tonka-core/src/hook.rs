@@ -9,7 +9,7 @@ use crate::git::Git;
 use crate::id::{Id, SUFFIX_LEN};
 use crate::items::FILE_NAME;
 use crate::workspace::Workspace;
-use crate::{Error, Result};
+use crate::{Error, Result, atomic};
 
 /// Marks a hook file as ours, so `install` can update it but never replaces
 /// a hook somebody else wrote.
@@ -59,7 +59,8 @@ pub fn install(git: &dyn Git, force: bool) -> Result<Installed> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|err| Error::io(dir, err))?;
     }
-    fs::write(&path, SCRIPT).map_err(|err| Error::io(&path, err))?;
+    // A half-written hook would break every commit in the repository.
+    atomic::replace(&path, SCRIPT.as_bytes()).map_err(|err| Error::io(&path, err))?;
     make_executable(&path)?;
     Ok(installed)
 }

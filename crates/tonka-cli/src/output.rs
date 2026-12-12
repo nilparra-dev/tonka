@@ -23,6 +23,8 @@ use tonka_core::why::Evidence;
 
 const SCHEMA: u32 = 1;
 
+// TODO(core-twmd): Share JSON fields and errors without changing the wire format.
+
 /// Stable code for an error from `tonka-core`, for `--json`. Scripts branch on
 /// this instead of the message, which is for people.
 pub fn error_code(error: &Error) -> &'static str {

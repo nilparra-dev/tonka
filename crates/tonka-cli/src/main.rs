@@ -566,6 +566,7 @@ fn parse_id(text: &str) -> Result<Id, Error> {
 /// Resolves an absolute path inside the repository, following symlinks so a
 /// temp directory such as macOS `/var` matches git's `/private/var`.
 fn relative_to_root(candidate: &Path, root: &Path) -> Result<PathBuf, Error> {
+    // TODO(core-twmd): Share path handling and document each command's base.
     if !candidate.is_absolute() {
         return Ok(candidate.to_path_buf());
     }

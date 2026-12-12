@@ -13,6 +13,8 @@ use crate::items::{FILE_NAME, Item, item_id_from_path, parse_item_file, parse_it
 /// in full: it is short, and closed items can be old.
 pub const DEFAULT_HISTORY: usize = 5000;
 
+// TODO(core-twmd): Resolve individual and bulk item states with the same rules.
+
 /// An item that is closed: deleted from the items directory, or recorded by a
 /// paired `Work-Closed` trailer when its file never appeared on `HEAD`. Its
 /// text is as it was just before the closure.

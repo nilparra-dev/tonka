@@ -8,6 +8,7 @@ use std::sync::{LazyLock, Mutex};
 
 use grep_regex::RegexMatcher;
 use grep_searcher::{BinaryDetection, Searcher, SearcherBuilder, Sink, SinkMatch};
+// TODO(core-twmd): Share exclusions and relative paths with adoption.
 use ignore::{DirEntry, WalkBuilder, WalkState};
 use regex::bytes::Regex;
 

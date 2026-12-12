@@ -1,6 +1,6 @@
 ---
 name: tonka
-description: Workflow for repositories that track work with tonka. Use when a repository has a TONKA/ directory or its AGENTS.md says it uses tonka, and before creating, closing or linking tracked work. Covers TONKA/ item files, TODO(<id>) anchors in code, "Work: <id>" commit trailers, and the tonka new, show, ls, why, review, resume, near, done and lint commands.
+description: Workflow for repositories that track work with tonka. Use when a repository has a TONKA/ directory or its AGENTS.md says it uses tonka, and before creating, closing or linking tracked work. Covers TONKA/ item files, TODO(<id>) anchors in code, "Work: <id>" commit trailers, and the tonka new, show, ls, why, review, resume, near, adopt, done and lint commands.
 ---
 
 # tonka
@@ -46,6 +46,8 @@ An ID is an area, a dash and four lowercase Crockford base32 characters, like `a
 
    The plan then has exact locations and is reviewed as a normal diff. Use plain `TODO` for things you are not tracking.
 3. Work with no place in the code yet (an epic, a bug not located yet) is just the item file. Add anchors once you know where the change goes.
+
+- Plain `TODO` comments already in the code can become items with `tonka adopt [path]`. It is a dry run by default: show the user the plan and diff, and pass `--write` only when the user asks.
 
 Don't write a task file, checklist or plan document next to the item. The item file stays one line. Longer design notes go in the PR description or an ADR.
 

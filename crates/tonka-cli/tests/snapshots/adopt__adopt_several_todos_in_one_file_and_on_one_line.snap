@@ -1,0 +1,21 @@
+---
+source: crates/tonka-cli/tests/adopt.rs
+expression: hide_ids(&run.stdout)
+---
+would adopt 4 items in 1 file
+  <id>  src/many.ts:2  first
+  <id>  src/many.ts:3  second
+  <id>  src/many.ts:3  third
+  <id>  src/many.ts:4  fourth
+
+--- a/src/many.ts
++++ b/src/many.ts
+@@ -1,5 +1,5 @@
+ start
+-// TODO: first
+-// TODO: second TODO: third
+-// TODO: fourth
++// TODO(<id>): first
++// TODO(<id>): second TODO(<id>): third
++// TODO(<id>): fourth
+ end

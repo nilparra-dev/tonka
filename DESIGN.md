@@ -2,7 +2,7 @@
 
 This document describes `tonka`, a small tool for tracking work in any codebase, from a personal project to a large monorepo. People and coding agents use it the same way.
 
-Status: implemented through roadmap step 2, plus `tonka why`, `tonka review`, `tonka resume`, `tonka near`, `tonka init` and the agent skill. `adopt` and distribution are next. Decisions that are hard to reverse are recorded in [docs/adr/](docs/adr/).
+Status: implemented through roadmap step 2, plus `tonka why`, `tonka review`, `tonka resume`, `tonka near`, `tonka adopt`, `tonka init` and the agent skill. Distribution is next. Decisions that are hard to reverse are recorded in [docs/adr/](docs/adr/).
 
 ## Goals
 
@@ -101,7 +101,7 @@ A task with a place in the code lives in the comment itself:
 
 - No line numbers are stored anywhere. The scanner finds the anchor wherever the code moves, so refactors don't break links.
 - `FIXME(id)` and `HACK(id)` work the same way.
-- Plain `TODO` comments without an ID are fine. The planned `tonka adopt` will give them an ID and rewrite the comment.
+- Plain `TODO` comments without an ID are fine. `tonka adopt` gives them an ID and rewrites the comment in place; it is a dry run unless `--write` is passed.
 - The scanner does not try to understand comment syntax. It runs one strict regex over every text file that is not ignored, so it works in any language and also finds anchors in Markdown docs. The ID format makes false positives rare. Detecting real comments in 50+ languages is a project of its own and buys very little here.
 
 ```
@@ -209,7 +209,7 @@ See [ADR-0003](docs/adr/0003-id-format.md).
 | `tonka review [--base REF]` | Work the branch adds against its base: items, anchors, linked commits and unlinked commits. Read-only |
 | `tonka resume [id]` | Bounded state of one item for a new session: status, title, description, anchors, commits and, for a done item, the closing commit. `--limit N` defaults to 5; the ID defaults to the start of the current branch name |
 | `tonka near <path[:line]>` | Items anchored in a file or directory, plus commits that touched the path. The exact line ranks first, then other anchors, then commits. Read-only |
-| `tonka adopt [path] [--write]` | Gives IDs to plain TODOs. Dry run unless `--write` is passed. Planned |
+| `tonka adopt [path] [--area A] [--write]` | Gives plain TODOs an ID. Dry run unless `--write` is passed |
 | `tonka done <id> [--discard]` | Deletes the item's file. `--discard` allows loss of uncommitted item text. Anchors still block closure |
 | `tonka lint [--changed] [--format github]` | Checks anchors, item files and trailers. For CI and pre-commit |
 | `tonka hook install` | Installs the `commit-msg` hook that adds trailers from the branch name |
@@ -230,13 +230,17 @@ File problems print as `file:line:col: message` (scan warnings omit the position
 
 When a shallow clone lacks the history to verify a `Work:` trailer, lint exits with 2 and reports which IDs it could not verify. Other problems still appear in the same run. Fetch the complete history with `git fetch --unshallow` or `fetch-depth: 0` in CI.
 
-### `tonka adopt` (planned)
+### `tonka adopt`
 
-It will rewrite other people's code, so it is careful by default.
+It rewrites other people's code, so it is careful by default.
 
-- Dry run unless `--write` is passed. The dry run prints the exact diff.
+- Dry run unless `--write` is passed. The dry run prints one line per item and the exact unified diff. `--write` creates the item files and rewrites the TODOs, and prints no diff.
+- Only uppercase plain `TODO` is adopted. `TODO(...)`, `FIXME` and `HACK` are left alone, so a malformed anchor is never rewritten.
 - The area comes from `--area` or from the path (`packages/auth/...` becomes `auth`).
-- Line endings and encoding are preserved. CRLF files stay CRLF.
+- Line endings and encoding are preserved. CRLF files stay CRLF, and UTF-8 and UTF-16 BOMs survive.
+- It shares the scanner's regex, so a `TODO` inside a string or a document is adopted too. The dry-run diff is the review step; a path target or `.ignore` narrows the scan.
+- IDs are generated per run, so a later `--write` can use different suffixes than the dry run.
+- No commit. The new item files and the rewritten sources stay in the working tree for review.
 
 ## Agent cost
 
@@ -324,7 +328,7 @@ Before any LSP, document the regex for TODO Tree and similar extensions so ancho
 
 1. **Walking skeleton.** Done. Items directory with a version header, anchor scanner, `new`, `show` and `lint`, running in the CI of the `tonka` repo.
 2. **Daily use.** Done. `ls`, `done`, trailers in `show`, `hook install`, `help agents`, `lint --changed` and `--format github`.
-3. **Adoption.** In progress. `why`, `review`, `resume`, `near`, one file per item, `init`, the `AGENTS.md` snippet and the agent skill are done. Still to do: `adopt`, a pre-commit hook and a CI example, release binaries and package managers.
+3. **Adoption.** In progress. `why`, `review`, `resume`, `near`, `adopt`, one file per item, `init`, the `AGENTS.md` snippet and the agent skill are done. Still to do: a pre-commit hook, a CI example, release binaries and package managers.
 4. **Only if people ask.** A thin MCP wrapper, an LSP, sync with GitHub Issues, a scan cache.
 
 ## Open questions

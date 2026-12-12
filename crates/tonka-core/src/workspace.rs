@@ -272,6 +272,41 @@ impl Workspace {
         )))
     }
 
+    /// Writes several new items in one call, creating `TONKA/` and its README
+    /// if needed. The header is checked before the first write. If a write
+    /// fails, the item files created by this call are removed and the error is
+    /// returned.
+    pub fn write_items(&self, items: &[Item]) -> Result<()> {
+        // Load and validate the header before touching the directory.
+        self.writable_items()?;
+        self.ensure_items_dir()?;
+
+        let mut created: Vec<PathBuf> = Vec::new();
+        for item in items {
+            match self.write_new_item(item) {
+                Ok(()) => created.push(self.item_path(&item.id)),
+                Err(err) => {
+                    let mut problems = Vec::new();
+                    for path in created {
+                        if let Err(err) = fs::remove_file(&path) {
+                            problems.push(format!("{}: {err}", path.display()));
+                        }
+                    }
+                    if problems.is_empty() {
+                        return Err(Error::io(self.item_path(&item.id), err));
+                    }
+                    return Err(Error::invalid(format!(
+                        "could not write {}: {err}; could not remove the items created in \
+                         this call: {}",
+                        self.item_path(&item.id).display(),
+                        problems.join(", ")
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Deletes an open item's file. Refuses while anchors still point to it,
     /// when the scan could not read every file, and when HEAD does not record
     /// the item's current text. The last guard keeps a title or description
@@ -475,3 +510,90 @@ fn make_readable(path: &Path) {
 
 #[cfg(not(unix))]
 fn make_readable(_path: &Path) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::items::parse_item_line;
+
+    fn item(line: &str) -> Item {
+        parse_item_line(line).unwrap()
+    }
+
+    fn entries(workspace: &Workspace) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(workspace.items_path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn writes_items_and_the_readme() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = Workspace::new(dir.path());
+        let items = [
+            item("auth-7f3k  Passkey login"),
+            item("bill-2m9q  PDF invoices"),
+        ];
+
+        workspace.write_items(&items).unwrap();
+
+        assert!(workspace.readme_path().is_file());
+        assert_eq!(entries(&workspace), ["README", "auth-7f3k", "bill-2m9q"]);
+        assert_eq!(
+            fs::read_to_string(workspace.item_path(&items[0].id)).unwrap(),
+            "auth-7f3k  Passkey login\n"
+        );
+        assert_eq!(
+            fs::read_to_string(workspace.item_path(&items[1].id)).unwrap(),
+            "bill-2m9q  PDF invoices\n"
+        );
+    }
+
+    #[test]
+    fn a_failed_write_removes_the_items_it_created() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = Workspace::new(dir.path());
+        let existing = item("bill-2m9q  PDF invoices");
+        fs::create_dir_all(workspace.items_path()).unwrap();
+        fs::write(workspace.readme_path(), "# tonka 2\n").unwrap();
+        fs::write(workspace.item_path(&existing.id), format!("{existing}\n")).unwrap();
+
+        let new = item("auth-7f3k  Passkey login");
+        let err = workspace
+            .write_items(&[new.clone(), existing.clone()])
+            .unwrap_err();
+
+        assert!(matches!(
+            err,
+            Error::Io {
+                source: ref io_err,
+                ..
+            } if io_err.kind() == io::ErrorKind::AlreadyExists
+        ));
+        assert!(!workspace.item_path(&new.id).exists());
+        assert_eq!(
+            fs::read_to_string(workspace.item_path(&existing.id)).unwrap(),
+            "bill-2m9q  PDF invoices\n"
+        );
+        assert_eq!(entries(&workspace), ["README", "bill-2m9q"]);
+    }
+
+    #[test]
+    fn refuses_a_bad_header_before_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = Workspace::new(dir.path());
+        fs::create_dir_all(workspace.items_path()).unwrap();
+        fs::write(workspace.readme_path(), "# tonka 99\n").unwrap();
+
+        let item = item("auth-7f3k  Passkey login");
+        let err = workspace
+            .write_items(std::slice::from_ref(&item))
+            .unwrap_err();
+
+        assert!(err.to_string().contains("format version 99"), "{err}");
+        assert!(!workspace.item_path(&item.id).exists());
+    }
+}

@@ -129,6 +129,9 @@ enum Command {
         /// Apply the changes. Without it, print the diff only.
         #[arg(long)]
         write: bool,
+        /// Match TODO anywhere, strings and code included, as plain text.
+        #[arg(long)]
+        text: bool,
     },
     /// Close an item. Fails while anchors still point to it or its text is
     /// not committed.
@@ -390,7 +393,12 @@ fn run(cli: Cli) -> Result<ExitCode, Error> {
             warn(&report.warnings);
             emit(&output::near(&report, json));
         }
-        Command::Adopt { path, area, write } => {
+        Command::Adopt {
+            path,
+            area,
+            write,
+            text,
+        } => {
             let path = match path {
                 Some(text) => parse_adopt_path(&text, workspace.root(), &cwd)?,
                 None => None,
@@ -402,6 +410,7 @@ fn run(cli: Cli) -> Result<ExitCode, Error> {
                     path: path.as_deref(),
                     area: area.as_deref(),
                     write,
+                    text,
                 },
             )?;
             warn(&report.warnings);

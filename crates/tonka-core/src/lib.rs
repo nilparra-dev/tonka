@@ -8,6 +8,7 @@
 pub mod adopt;
 pub mod changes;
 pub mod check;
+pub mod comment;
 mod error;
 #[cfg(test)]
 mod fake;

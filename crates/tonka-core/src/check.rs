@@ -80,7 +80,7 @@ pub fn run(workspace: &Workspace, git: &dyn Git, options: Options<'_>) -> Result
 
         let start = Instant::now();
         let (merge_base, changed_lines) =
-            with_shallow_hint(git, changes::changed_since(git, &base))?;
+            with_shallow_hint(git, changes::changed_since(git, &base, workspace.root()))?;
         timings.diff = start.elapsed();
 
         let start = Instant::now();

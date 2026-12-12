@@ -73,6 +73,13 @@ impl Repo {
         fs::write(path, content).unwrap();
     }
 
+    /// Writes raw bytes, for encodings `write` cannot express.
+    pub fn write_bytes(&self, relative: &str, bytes: &[u8]) {
+        let path = self.path().join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+
     pub fn read(&self, relative: &str) -> String {
         fs::read_to_string(self.path().join(relative)).unwrap()
     }

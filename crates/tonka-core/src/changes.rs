@@ -1,11 +1,12 @@
 //! Which lines changed since a base commit, for `lint --changed`.
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 use crate::git::Git;
 use crate::id::Id;
 use crate::items::{FILE_NAME, parse_item_line};
-use crate::{Error, Result};
+use crate::{Error, Result, text};
 
 /// The ref `lint --changed` compares against: `base` if given, otherwise
 /// what `origin/HEAD` points to, otherwise the first of `main`, `master`,
@@ -41,8 +42,8 @@ pub fn resolve_base(git: &dyn Git, base: Option<&str>) -> Result<String> {
 /// The lines changed between the merge base of `HEAD` and `base` and the
 /// working tree, plus untracked files. Also returns the merge base, so the
 /// caller can check the commits after it.
-pub fn changed_since(git: &dyn Git, base: &str) -> Result<(String, ChangedLines)> {
-    let (merge_base, _, changed) = changed_since_with_diff(git, base)?;
+pub fn changed_since(git: &dyn Git, base: &str, root: &Path) -> Result<(String, ChangedLines)> {
+    let (merge_base, _, changed) = changed_since_with_diff(git, base, root)?;
     Ok((merge_base, changed))
 }
 
@@ -51,13 +52,58 @@ pub fn changed_since(git: &dyn Git, base: &str) -> Result<(String, ChangedLines)
 pub fn changed_since_with_diff(
     git: &dyn Git,
     base: &str,
+    root: &Path,
 ) -> Result<(String, String, ChangedLines)> {
     let merge_base = git
         .merge_base(base)?
         .ok_or_else(|| Error::invalid(format!("HEAD and {base} have no common ancestor")))?;
     let diff = git.diff_from(&merge_base)?;
-    let changed = ChangedLines::from_diff(&diff, git.untracked_files()?);
+    let mut changed = ChangedLines::from_diff(&diff, git.untracked_files()?);
+    read_binary_text(git, root, &merge_base, &mut changed)?;
     Ok((merge_base, diff, changed))
+}
+
+/// A file git calls binary has no hunks, so the diff says nothing about which
+/// lines changed. A UTF-16 file with a BOM is one of those and the scanner
+/// reads it, so compare both versions here, line by line.
+fn read_binary_text(
+    git: &dyn Git,
+    root: &Path,
+    merge_base: &str,
+    changed: &mut ChangedLines,
+) -> Result<()> {
+    let paths: Vec<String> = changed
+        .binary_paths()
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    for path in paths {
+        let removed = changed.is_removed(&path);
+        // A deleted file has no working copy: every base line is gone.
+        let current = if removed {
+            Some(String::new())
+        } else {
+            match std::fs::read(root.join(&path)) {
+                Ok(bytes) => text::decode(&bytes),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => Some(String::new()),
+                Err(err) => return Err(Error::io(root.join(&path), err)),
+            }
+        };
+        // Skip images, fonts and archives before asking git for the old copy.
+        let Some(current) = current else {
+            continue;
+        };
+        let Some(base_bytes) = git.show_file_bytes(merge_base, &path)? else {
+            // The file did not exist at the base: every line is new.
+            changed.note_text_change(&path, "", &current);
+            continue;
+        };
+        let Some(base) = text::decode(&base_bytes) else {
+            continue;
+        };
+        changed.note_text_change(&path, &base, &current);
+    }
+    Ok(())
 }
 
 /// The item IDs that were open before the change: the ones open now plus the
@@ -179,6 +225,10 @@ pub struct ChangedLines {
     /// The item ID each valid item file held before the change, from the
     /// lines the diff removed. Missing for new and invalid-at-base files.
     old_item_ids: HashMap<String, Id>,
+    /// Files git reported as binary, which have no hunks to read.
+    binary_files: HashSet<String>,
+    /// Lines the change removed, with their base positions.
+    removed: Vec<RemovedLine>,
 }
 
 impl ChangedLines {
@@ -208,6 +258,12 @@ impl ChangedLines {
                 {
                     changed.whole_files.insert(item_entry(path.clone()));
                 }
+            } else if (line.starts_with("Binary files ") || line.starts_with("GIT binary patch"))
+                && let Some(path) = &diff_file
+            {
+                // Git gives no hunks for these. `changed_since_with_diff`
+                // reads both versions when they are text Tonka can decode.
+                changed.binary_files.insert(path.clone());
             } else if line.starts_with("new file mode") {
                 if let Some(path) = &diff_file
                     && in_items_dir(path)
@@ -249,6 +305,7 @@ impl ChangedLines {
             .into_iter()
             .filter_map(|(path, lines)| Some((path, old_item_id(&lines)?)))
             .collect();
+        changed.removed = removed_lines(diff);
         changed
     }
 
@@ -277,15 +334,76 @@ impl ChangedLines {
         self.old_item_ids.get(path)
     }
 
+    /// The lines the change removed, with their base positions.
+    pub fn removed(&self) -> &[RemovedLine] {
+        &self.removed
+    }
+
+    /// The paths git reported as binary, which have no hunks in the diff.
+    pub fn binary_paths(&self) -> Vec<&str> {
+        self.binary_files.iter().map(String::as_str).collect()
+    }
+
+    /// Records the line changes of a file git calls binary but Tonka can
+    /// decode. A line that reads the same in both versions did not change; a
+    /// base line that is gone was removed. Anchor lines carry an ID, so this
+    /// comparison is exact where it matters.
+    pub fn note_text_change(&mut self, path: &str, base: &str, current: &str) {
+        let base_lines: Vec<&str> = base.lines().collect();
+        let current_lines: Vec<&str> = current.lines().collect();
+
+        let mut spare = line_counts(&base_lines);
+        let mut changed_lines = Vec::new();
+        for (index, line) in current_lines.iter().enumerate() {
+            match spare.get_mut(line) {
+                Some(count) if *count > 0 => *count -= 1,
+                _ => changed_lines.push(index as u64 + 1),
+            }
+        }
+        let mut spare = line_counts(&current_lines);
+        for (index, line) in base_lines.iter().enumerate() {
+            match spare.get_mut(line) {
+                Some(count) if *count > 0 => *count -= 1,
+                _ => self.removed.push(RemovedLine {
+                    path: path.to_owned(),
+                    line: index as u64 + 1,
+                    text: (*line).to_owned(),
+                }),
+            }
+        }
+        self.add_ranges(path, &changed_lines);
+    }
+
+    /// Adds inclusive ranges for the given lines, joining neighbours.
+    fn add_ranges(&mut self, path: &str, lines: &[u64]) {
+        if lines.is_empty() {
+            return;
+        }
+        let ranges = self.ranges.entry(path.to_owned()).or_default();
+        for &line in lines {
+            match ranges.last_mut() {
+                Some((_, end)) if *end + 1 == line => *end = line,
+                _ => ranges.push((line, line)),
+            }
+        }
+    }
+
     pub(crate) fn old_item_ids(&self) -> impl Iterator<Item = &Id> {
         self.old_item_ids.values()
     }
 
-    /// Every file with changed lines or marked as wholly changed, sorted.
+    /// Every file with changed lines, whole changes or removed lines that are
+    /// still on disk, sorted. A deleted file has nothing left to scan.
     pub fn paths(&self) -> Vec<String> {
         self.ranges
             .keys()
             .chain(self.whole_files.iter())
+            .chain(
+                self.removed
+                    .iter()
+                    .map(|line| &line.path)
+                    .filter(|path| !self.removed_files.contains(*path)),
+            )
             .cloned()
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
@@ -317,6 +435,15 @@ impl ChangedLines {
         paths.sort_unstable();
         paths
     }
+}
+
+/// `line_counts` builds the multiset a line comparison needs.
+fn line_counts<'a>(lines: &[&'a str]) -> HashMap<&'a str, usize> {
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for line in lines {
+        *counts.entry(*line).or_default() += 1;
+    }
+    counts
 }
 
 /// The top-level item paths in `paths`, sorted.
@@ -499,5 +626,68 @@ diff --git a/TONKA b/TONKA
         let open = open_ids_with_removed(&current, &changed);
         assert!(open.contains(&Id::parse("auth-7f3k").unwrap()));
         assert!(open.contains(&Id::parse("bill-2m9q").unwrap()));
+    }
+
+    #[test]
+    fn a_binary_diff_is_noted_without_hunks() {
+        let diff = "diff --git a/src/wide.ts b/src/wide.ts\n\
+                    index 52b2db1..849a832 100644\n\
+                    Binary files a/src/wide.ts and b/src/wide.ts differ\n";
+        let changed = ChangedLines::from_diff(diff, []);
+        assert_eq!(changed.binary_paths(), ["src/wide.ts"]);
+        // Git gives no lines, so nothing counts as changed until the caller
+        // decodes both versions.
+        assert!(!changed.contains("src/wide.ts", 1));
+        assert!(changed.removed().is_empty());
+        assert!(changed.paths().is_empty());
+    }
+
+    #[test]
+    fn a_decoded_file_reports_changed_and_removed_lines() {
+        let mut changed = ChangedLines::default();
+        changed.note_text_change("src/wide.ts", "keep\ndrop\n", "keep\nnew\n");
+        assert!(!changed.contains("src/wide.ts", 1));
+        assert!(changed.contains("src/wide.ts", 2));
+        assert_eq!(changed.paths(), ["src/wide.ts"]);
+        assert_eq!(
+            changed.removed(),
+            [RemovedLine {
+                path: "src/wide.ts".into(),
+                line: 2,
+                text: "drop".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_decoded_file_uses_counts_not_just_presence() {
+        let mut changed = ChangedLines::default();
+        changed.note_text_change("a.ts", "x\nx\n", "x\nx\nx\n");
+        assert!(!changed.contains("a.ts", 1));
+        assert!(!changed.contains("a.ts", 2));
+        assert!(changed.contains("a.ts", 3));
+        assert!(changed.removed().is_empty());
+
+        let mut changed = ChangedLines::default();
+        changed.note_text_change("a.ts", "x\nx\nx\n", "x\nx\n");
+        // The file still has to be walked so its removal can be reviewed.
+        assert_eq!(changed.paths(), ["a.ts"]);
+        assert_eq!(changed.removed().len(), 1);
+        assert_eq!(changed.removed()[0].line, 3);
+    }
+
+    #[test]
+    fn a_decoded_deletion_removes_every_base_line() {
+        let mut changed = ChangedLines::default();
+        changed.note_text_change("src/wide.ts", "one\ntwo\n", "");
+        assert_eq!(changed.paths(), ["src/wide.ts"]);
+        assert_eq!(
+            changed
+                .removed()
+                .iter()
+                .map(|line| line.line)
+                .collect::<Vec<_>>(),
+            [1, 2]
+        );
     }
 }

@@ -24,6 +24,7 @@ pub mod near;
 pub mod review;
 pub mod scan;
 pub mod show;
+pub mod text;
 pub mod why;
 pub mod workspace;
 

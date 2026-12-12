@@ -286,6 +286,7 @@ mod tests {
             anchors: Vec::new(),
             malformed,
             warnings: Vec::new(),
+            files: Vec::new(),
         }
     }
 

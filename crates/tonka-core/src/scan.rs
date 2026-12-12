@@ -74,6 +74,9 @@ pub struct Scan {
     pub malformed: Vec<MalformedAnchor>,
     /// Files or folders that could not be read. The scan goes on without them.
     pub warnings: Vec<String>,
+    /// Every file the scanner read, sorted, including the ones with no anchor.
+    /// `review` uses it to apply the same ignore rules to removed anchors.
+    pub files: Vec<String>,
 }
 
 /// Scans every file under `root` that `.gitignore` and `.ignore` don't
@@ -145,6 +148,7 @@ where
     let anchors = Mutex::new(Vec::new());
     let malformed = Mutex::new(Vec::new());
     let warnings = Mutex::new(Vec::new());
+    let files = Mutex::new(Vec::new());
 
     builder.build_parallel().run(|| {
         let matcher = matcher.clone();
@@ -152,6 +156,7 @@ where
         let anchors = &anchors;
         let malformed = &malformed;
         let warnings = &warnings;
+        let files = &files;
         let mut searcher = SearcherBuilder::new()
             .binary_detection(BinaryDetection::quit(0))
             .line_number(true)
@@ -178,6 +183,7 @@ where
             };
             match searcher.search_path(&matcher, entry.path(), &mut sink) {
                 Ok(()) if !sink.binary => {
+                    files.lock().unwrap().push(path.clone());
                     if !sink.found.is_empty() {
                         anchors.lock().unwrap().extend(sink.found);
                     }
@@ -198,10 +204,13 @@ where
     malformed.sort_by(|a, b| (&a.path, a.line, a.column).cmp(&(&b.path, b.line, b.column)));
     let mut warnings = warnings.into_inner().unwrap();
     warnings.sort();
+    let mut files = files.into_inner().unwrap();
+    files.sort();
     Scan {
         anchors,
         malformed,
         warnings,
+        files,
     }
 }
 

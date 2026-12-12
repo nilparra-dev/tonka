@@ -227,6 +227,8 @@ See [ADR-0003](docs/adr/0003-id-format.md).
 
 `--changed` checks source lines and commits that differ from the merge base with the default branch. It checks each touched item file in full, even if the diff only removes lines. If an item disappears or becomes invalid, it scans for anchors that just became orphaned. A monorepo with thousands of old TODOs can adopt `tonka` without fixing them all first.
 
+A diff is not a full list of what changed in every file. Git calls a UTF-16 file with a BOM binary and writes no hunks for it, while the scanner reads it through the same BOM sniffing `grep-searcher` does. Those files are compared line by line against the base copy, so `--changed` and `review` agree with a full scan without flagging lines that did not change. `review` applies the scanner's ignore rules to removed anchors too: a file Tonka does not read never contributes an addition, and it must not contribute a removal. The one exception is a file the branch deleted: it has no working copy left to walk, so its removed anchors are reported, and Tonka cannot check whether the base tree ignored it.
+
 File problems print as `file:line:col: message` (scan warnings omit the position), which editors and most CI systems pick up without a plugin; commit problems print as `hash: message`. `--format github` prints GitHub Actions annotations.
 
 When a shallow clone lacks the history to verify a `Work:` trailer, lint exits with 2 and reports which IDs it could not verify. Other problems still appear in the same run. Fetch the complete history with `git fetch --unshallow` or `fetch-depth: 0` in CI.

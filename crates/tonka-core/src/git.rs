@@ -668,8 +668,10 @@ fn parse_file_history(out: &str) -> Vec<FileChange> {
             continue;
         };
         let mut current: Option<FileChange> = None;
+        let mut in_hunk = false;
         for line in lines {
             if let Some(rest) = line.strip_prefix("diff --git ") {
+                in_hunk = false;
                 flush_change(&mut current, &mut changes);
                 current = Some(FileChange {
                     hash: hash.trim().to_owned(),
@@ -677,15 +679,15 @@ fn parse_file_history(out: &str) -> Vec<FileChange> {
                     path: diff_path(rest).unwrap_or_default(),
                     ..FileChange::default()
                 });
-            } else if let Some(path) = line.strip_prefix("+++ ") {
-                if let Some(change) = &mut current {
-                    let path = path.trim_end_matches('\t');
-                    if let Some(path) = path.strip_prefix("b/") {
-                        change.path = path.to_owned();
-                    }
+            } else if line.starts_with("@@ ") {
+                in_hunk = true;
+            } else if !in_hunk {
+                // Inside a hunk, `+++` and `---` can be ordinary content.
+                if let Some(path) = line.strip_prefix("+++ b/")
+                    && let Some(change) = &mut current
+                {
+                    change.path = path.trim_end_matches('\t').to_owned();
                 }
-            } else if line.starts_with("---") {
-                continue;
             } else if let Some(text) = line.strip_prefix('-')
                 && let Some(change) = &mut current
             {
@@ -726,6 +728,94 @@ pub(crate) fn diff_path(rest: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn generated_logs_keep_trailers_with_their_commits() {
+        let values = [
+            vec![],
+            vec!["auth-7f3k".to_owned()],
+            vec!["bill-2m9q".to_owned(), "auth-7f3k".to_owned()],
+        ];
+        let mut log = String::new();
+        let mut closed_log = String::new();
+        let mut commits = Vec::new();
+        let mut closures = Vec::new();
+        for subject in ["", "café Work-Closed: prose"] {
+            for work in &values {
+                for closed in &values {
+                    let hash = format!("{:07x}", commits.len() + 1);
+                    let record = format!("\x1e{hash}\x1f{subject}\x1f{}", work.join(" \x1d\t"));
+                    log.push_str(&format!("{record}\n"));
+                    closed_log.push_str(&format!("{record}\x1f{}\n", closed.join("\x1d")));
+                    commits.push(Commit {
+                        hash: hash.clone(),
+                        subject: subject.into(),
+                        work: work.clone(),
+                    });
+                    if !closed.is_empty() {
+                        closures.push(ClosedCommit {
+                            hash,
+                            subject: subject.into(),
+                            work: work.clone(),
+                            closed: closed.clone(),
+                        });
+                    }
+                }
+            }
+        }
+        for ending in ["\n", "\r\n"] {
+            assert_eq!(parse_log(&log.replace('\n', ending)), commits);
+            assert_eq!(
+                parse_closed_log(&closed_log.replace('\n', ending)),
+                closures
+            );
+        }
+    }
+
+    #[test]
+    fn generated_file_history_keeps_each_patch_with_its_file_and_commit() {
+        let mut history = String::new();
+        let mut expected = Vec::new();
+        for (hash, subject) in [("abc1234", "first"), ("def5678", "第二")] {
+            history.push_str(&format!("\x1e{hash}\x1f{subject}\n\n"));
+            for (path, old, new, hunk) in [
+                ("a", "/dev/null", "b/a", "-0,0 +1"),
+                ("two words", "a/two words", "b/two words", "-1 +1"),
+                ("c", "a/c", "/dev/null", "-1 +0,0"),
+            ] {
+                history.push_str(&format!(
+                    "diff --git a/{path} b/{path}\n--- {old}\n+++ {new}\n@@ {hunk} @@\n"
+                ));
+                let mut change = FileChange {
+                    hash: hash.into(),
+                    subject: subject.into(),
+                    path: path.into(),
+                    ..Default::default()
+                };
+                if old != "/dev/null" {
+                    change.removed.push(format!("old {hash} {path}"));
+                    history.push_str(&format!("-old {hash} {path}\n"));
+                }
+                if new != "/dev/null" {
+                    change.added.push(format!("new {hash} {path}"));
+                    history.push_str(&format!("+new {hash} {path}\n"));
+                }
+                expected.push(change);
+            }
+        }
+        assert_eq!(parse_file_history(&history), expected);
+        assert_eq!(parse_file_history(&history.replace('\n', "\r\n")), expected);
+    }
+
+    #[test]
+    fn history_preserves_hunk_lines_that_look_like_file_headers() {
+        let history = "\x1eabc\x1fs\ndiff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1 +1 @@\n--- a/old\n+++ b/new\n";
+        let changes = parse_file_history(history);
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].path, "f");
+        assert_eq!(changes[0].removed, ["-- a/old"]);
+        assert_eq!(changes[0].added, ["++ b/new"]);
+    }
 
     #[test]
     fn parses_log_records() {

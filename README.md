@@ -168,7 +168,7 @@ would adopt 1 item in 1 file
  }
 ```
 
-- The path defaults to the repository root and takes a file or a directory. `--area` sets the area prefix for every new item; without it the area comes from each file's path, so `packages/auth/...` becomes `auth`.
+- The path defaults to the repository root and takes a file or a directory. A relative path resolves from the directory the command runs in, so `tonka adopt .` inside a subfolder adopts only that folder. `--area` sets the area prefix for every new item; without it the area comes from each file's path, so `packages/auth/...` becomes `auth`.
 - Only uppercase plain `TODO` is adopted. `TODO(...)`, `FIXME` and `HACK` are left alone.
 - Line endings and UTF-8/UTF-16 BOM encodings are preserved. A CRLF file stays CRLF.
 - It uses the same text-regex rules as the scanner, so it can match `TODO` inside a string or a document. Review the dry-run diff, and use a path target or `.ignore` to limit it.

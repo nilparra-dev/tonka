@@ -82,6 +82,7 @@ impl ItemChange {
 
 /// Reviews the current branch against `options.base`.
 pub fn build(workspace: &Workspace, git: &dyn Git, options: Options<'_>) -> Result<Report> {
+    // TODO(cli-dqw9): Read committed items, anchors and exclusions from HEAD.
     let base = check::with_shallow_hint(git, changes::resolve_base(git, options.base))?;
     let (merge_base, _, changed) = check::with_shallow_hint(
         git,

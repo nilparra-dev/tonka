@@ -96,6 +96,7 @@ pub fn run(workspace: &Workspace, git: &dyn Git, options: Options<'_>) -> Result
         )));
     }
     let mut warnings = scan.warnings;
+    // TODO(cli-dqw9): Separate skipped binary files from read errors.
     let mut taken: HashSet<String> = workspace
         .load_items()?
         .map(|items| {

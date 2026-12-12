@@ -47,6 +47,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    // TODO(cli-dqw9): Expose review scope, output limits and binary skip details.
     /// Create TONKA/ and add the work-tracking section to AGENTS.md.
     Init,
     /// Create an item and print its ID.
@@ -678,6 +679,7 @@ fn parse_location(text: &str, root: &Path) -> Result<(String, u64), Error> {
 
 /// Writes data to stdout. A closed pipe (`tonka lint | head`) is not an error.
 fn emit(text: &str) {
+    // TODO(cli-dqw9): Report stdout failures through the exit code.
     let mut stdout = io::stdout().lock();
     if let Err(err) = stdout
         .write_all(text.as_bytes())

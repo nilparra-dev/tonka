@@ -10,6 +10,7 @@ use crate::scan::Anchor;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
+    // TODO(cli-dqw9): Keep the title of a pending deletion until it is committed.
     /// In the items directory.
     Open,
     /// Not in the items directory, but found in its git history.

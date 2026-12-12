@@ -525,16 +525,9 @@ fn relative_to_root(candidate: &Path, root: &Path) -> Result<PathBuf, Error> {
     if !candidate.is_absolute() {
         return Ok(candidate.to_path_buf());
     }
-    // Canonical paths when both sides exist, so symlinks, Windows short names
-    // and drive letter casing compare equal. A lexical pass otherwise, so a
-    // missing target still gets a "does not exist" error that names it.
-    let (root, candidate) = match (
-        std::fs::canonicalize(root),
-        std::fs::canonicalize(candidate),
-    ) {
-        (Ok(root), Ok(candidate)) => (root, candidate),
-        _ => (normalize_lexical(root), normalize_lexical(candidate)),
-    };
+    // Each side resolves on its own: a missing target must not downgrade the
+    // root to its unresolved spelling, or Windows short names stop matching.
+    let (root, candidate) = (resolve_path(root), resolve_path(candidate));
     let relative = candidate
         .strip_prefix(&root)
         .map_err(|_| Error::Invalid("path is outside the repository".into()))?;
@@ -547,8 +540,7 @@ fn relative_to_root(candidate: &Path, root: &Path) -> Result<PathBuf, Error> {
     Ok(relative.to_path_buf())
 }
 
-/// Drops `.` and folds `..` without reading the filesystem, for a path that
-/// does not exist.
+/// Drops `.` and folds `..` without reading the filesystem.
 fn normalize_lexical(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for component in path.components() {
@@ -561,6 +553,31 @@ fn normalize_lexical(path: &Path) -> PathBuf {
         }
     }
     out
+}
+
+/// The canonical spelling of a path, following symlinks. A path that does not
+/// exist yet resolves through its deepest existing ancestor, so a missing file
+/// still compares equal through symlinks and Windows short names.
+fn resolve_path(path: &Path) -> PathBuf {
+    let folded = normalize_lexical(path);
+    let mut prefix = folded.as_path();
+    let mut missing: Vec<&std::ffi::OsStr> = Vec::new();
+    loop {
+        if let Ok(canonical) = std::fs::canonicalize(prefix) {
+            let mut out = canonical;
+            for part in missing.iter().rev() {
+                out.push(part);
+            }
+            return out;
+        }
+        match (prefix.file_name(), prefix.parent()) {
+            (Some(name), Some(parent)) => {
+                missing.push(name);
+                prefix = parent;
+            }
+            _ => return folded,
+        }
+    }
 }
 
 /// Normalizes an adopt target. A relative path resolves from the current
@@ -665,5 +682,71 @@ fn emit(text: &str) {
 fn warn(warnings: &[String]) {
     for warning in warnings {
         eprintln!("tonka: warning: {warning}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A missing file still resolves through the real folder it belongs to,
+    /// so a Windows short name on the root side does not break the match.
+    #[test]
+    fn a_missing_target_resolves_through_its_existing_ancestor() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("web")).unwrap();
+        let canonical = std::fs::canonicalize(dir.path()).unwrap();
+
+        let missing = dir
+            .path()
+            .join("web")
+            .join("..")
+            .join("nope")
+            .join("file.ts");
+        assert_eq!(
+            resolve_path(&missing),
+            canonical.join("nope").join("file.ts")
+        );
+    }
+
+    /// `.` is the current folder, `..` may stay inside and the root still
+    /// means the whole repository.
+    #[test]
+    fn adopt_targets_resolve_from_the_current_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("api")).unwrap();
+        std::fs::create_dir_all(root.join("web/src")).unwrap();
+        std::fs::write(root.join("api/code.rs"), "").unwrap();
+        std::fs::write(root.join("web/src/app.ts"), "").unwrap();
+        let web = root.join("web");
+
+        let target = |text: &str, cwd: &Path| parse_adopt_path(text, root, cwd).unwrap();
+
+        assert_eq!(target(".", root), None);
+        assert_eq!(target("./", root), None);
+        assert_eq!(target("", root), None);
+        assert_eq!(target(".", &web).as_deref(), Some("web"));
+        assert_eq!(target("./", &web).as_deref(), Some("web"));
+        assert_eq!(target("src", &web).as_deref(), Some("web/src"));
+        assert_eq!(target("../api", &web).as_deref(), Some("api"));
+        assert_eq!(target("api/../web", root).as_deref(), Some("web"));
+
+        let absolute = root.join("api");
+        let absolute = absolute.to_str().unwrap();
+        assert_eq!(target(absolute, &web).as_deref(), Some("api"));
+
+        assert_eq!(
+            parse_adopt_path("nope", root, &web)
+                .unwrap_err()
+                .to_string(),
+            "path \"web/nope\" does not exist"
+        );
+        assert_eq!(
+            parse_adopt_path("../../..", root, &web)
+                .unwrap_err()
+                .to_string(),
+            "path is outside the repository"
+        );
     }
 }

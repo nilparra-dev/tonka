@@ -170,8 +170,9 @@ would adopt 1 item in 1 file
 
 - The path defaults to the repository root and takes a file or a directory. A relative path resolves from the directory the command runs in, so `tonka adopt .` inside a subfolder adopts only that folder. `--area` sets the area prefix for every new item; without it the area comes from each file's path, so `packages/auth/...` becomes `auth`.
 - Only uppercase plain `TODO` is adopted. `TODO(...)`, `FIXME` and `HACK` are left alone.
+- Only a `TODO` inside a comment is adopted. A `TODO` in a string, a template, a regex or an identifier is code and stays as it is, and so is prose in a documentation comment (`///`, `//!`, JSDoc) or in Markdown text.
+- The comment syntax comes from the file's language: Rust, C-family, JavaScript and TypeScript, Go, Java, PHP, Python, Ruby, shell, YAML and TOML, SQL, CSS, Lua, HTML and Markdown, PowerShell and Make. A file in a format it does not read is skipped, and the run says how many and which; pass `--text` to scan every file as plain text, as earlier versions did.
 - Line endings and UTF-8/UTF-16 BOM encodings are preserved. A CRLF file stays CRLF.
-- It uses the same text-regex rules as the scanner, so it can match `TODO` inside a string or a document. Review the dry-run diff, and use a path target or `.ignore` to limit it.
 - IDs are generated per run, so a later `--write` can use different suffixes than the dry run; the shape of the diff stays the same.
 - No commit is made. Review the diff and the new item files, then commit when ready.
 

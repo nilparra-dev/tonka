@@ -17,7 +17,7 @@ use crate::history::ItemsHistory;
 use crate::id::{self, Id};
 use crate::items::{FILE_NAME, Item};
 use crate::workspace::Workspace;
-use crate::{Error, Result};
+use crate::{Error, Result, comment};
 
 /// Context lines before and after each change in a unified diff.
 const CONTEXT: usize = 3;
@@ -38,6 +38,8 @@ pub struct Options<'a> {
     pub area: Option<&'a str>,
     /// Rewrite the source files and create the item files.
     pub write: bool,
+    /// Match `TODO` anywhere as text, instead of only inside comments.
+    pub text: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -118,6 +120,7 @@ pub fn run(workspace: &Workspace, git: &dyn Git, options: Options<'_>) -> Result
     let mut planned_files = Vec::new();
     let mut adopted = Vec::new();
     let mut new_items = Vec::new();
+    let mut unsupported = Vec::new();
 
     for path in paths {
         let absolute = workspace.root().join(&path);
@@ -128,7 +131,23 @@ pub fn run(workspace: &Workspace, git: &dyn Git, options: Options<'_>) -> Result
                 continue;
             }
         };
-        let todos = plain_todos(&source.text, &path);
+        // Most files have no marker at all: skip the lexer for them.
+        if !source.text.contains("TODO") {
+            continue;
+        }
+        let syntax = comment::syntax_for(&path);
+        if syntax.is_none() && !options.text {
+            if has_plain_todo(&source.text) {
+                unsupported.push(path.clone());
+            }
+            continue;
+        }
+        let spans = if options.text {
+            None
+        } else {
+            syntax.map(|syntax| comment::spans(&source.text, syntax))
+        };
+        let todos = plain_todos(&source.text, &path, spans.as_deref());
         if todos.is_empty() {
             continue;
         }
@@ -157,6 +176,11 @@ pub fn run(workspace: &Workspace, git: &dyn Git, options: Options<'_>) -> Result
         planned_files.push(build_planned_file(path, absolute, source, &todos, &ids));
     }
 
+    if !unsupported.is_empty() {
+        unsupported.sort();
+        warnings.push(unsupported_warning(&unsupported));
+    }
+
     // Stable, so several TODOs on one line keep their column order.
     adopted.sort_by(|a, b| (a.path.as_str(), a.line).cmp(&(b.path.as_str(), b.line)));
     warnings.sort();
@@ -180,6 +204,35 @@ pub fn run(workspace: &Workspace, git: &dyn Git, options: Options<'_>) -> Result
         files,
         warnings,
     })
+}
+
+/// Whether the text has a `TODO` that `adopt` would consider: one that is not
+/// already an anchor or a parenthesized note.
+fn has_plain_todo(text: &str) -> bool {
+    text.split_inclusive('\n').any(|segment| {
+        let (content, _) = split_line_ending(segment);
+        todo_markers(content)
+            .into_iter()
+            .any(|offset| !content[offset + 4..].starts_with('('))
+    })
+}
+
+/// One warning for the files `adopt` could not read, naming a few of them.
+fn unsupported_warning(paths: &[String]) -> String {
+    let mut sample: Vec<&str> = paths.iter().take(3).map(String::as_str).collect();
+    if paths.len() > 3 {
+        sample.push("...");
+    }
+    let (count, verb) = if paths.len() == 1 {
+        ("1 file".to_owned(), "was")
+    } else {
+        (format!("{} files", paths.len()), "were")
+    };
+    format!(
+        "{count} with plain TODOs in a format adopt does not read {verb} skipped: {}; \
+         pass --text to scan them as text",
+        sample.join(", ")
+    )
 }
 
 /// Rejects a target outside the root or one that does not exist. The CLI does
@@ -368,14 +421,21 @@ struct Todo {
 }
 
 /// The plain TODOs in a decoded file. Anchors and parenthesized notes are
-/// skipped; every other uppercase `TODO` is one.
-fn plain_todos(text: &str, path: &str) -> Vec<Todo> {
+/// skipped; every other uppercase `TODO` is one. With `spans`, only the ones
+/// inside a comment count, so a string, a regex or an identifier is left alone.
+fn plain_todos(text: &str, path: &str, spans: Option<&[comment::Span]>) -> Vec<Todo> {
     let mut todos = Vec::new();
+    let mut line_start = 0;
     for (line_index, segment) in text.split_inclusive('\n').enumerate() {
         let (content, _) = split_line_ending(segment);
         let markers = todo_markers(content);
         for (index, &offset) in markers.iter().enumerate() {
             if content[offset + 4..].starts_with('(') {
+                continue;
+            }
+            if let Some(spans) = spans
+                && comment::kind_at(spans, line_start + offset) != Some(comment::Kind::Comment)
+            {
                 continue;
             }
             let end = markers.get(index + 1).copied().unwrap_or(content.len());
@@ -389,6 +449,7 @@ fn plain_todos(text: &str, path: &str) -> Vec<Todo> {
                 title,
             });
         }
+        line_start += segment.len();
     }
     todos
 }
@@ -744,7 +805,7 @@ mod tests {
         let malformed = marker("TODO", "auth-7f3i", ": typo");
         let note = marker("TODO", "note", ": note");
         let line = format!("// TODO: first {anchor} TODO: second {malformed} {note} TODO: third");
-        let todos = plain_todos(&line, "src/a.ts");
+        let todos = plain_todos(&line, "src/a.ts", None);
         let titles: Vec<_> = todos.iter().map(|todo| todo.title.as_str()).collect();
         assert_eq!(titles, ["first", "second", "third"]);
         assert_eq!(
@@ -757,7 +818,11 @@ mod tests {
 
     #[test]
     fn ignores_lowercase_todos_and_embedded_words() {
-        let todos = plain_todos("todo: no\nTODOS no\nxTODO no\n_TODO no\nTODO yes\n", "a");
+        let todos = plain_todos(
+            "todo: no\nTODOS no\nxTODO no\n_TODO no\nTODO yes\n",
+            "a",
+            None,
+        );
         assert_eq!(todos.len(), 1);
         assert_eq!(todos[0].title, "yes");
         assert_eq!(todos[0].line, 5);
@@ -765,7 +830,7 @@ mod tests {
 
     #[test]
     fn keeps_several_todos_per_line_and_their_line_numbers() {
-        let todos = plain_todos("TODO one TODO two\nTODO three\n", "a");
+        let todos = plain_todos("TODO one TODO two\nTODO three\n", "a", None);
         let rows: Vec<_> = todos
             .iter()
             .map(|todo| (todo.line, todo.title.as_str()))
@@ -839,6 +904,7 @@ mod tests {
                 path: None,
                 area: Some("auth"),
                 write: false,
+                text: false,
             },
         )
         .unwrap();
@@ -880,6 +946,7 @@ mod tests {
             path: None,
             area: Some("auth"),
             write: true,
+            text: false,
         };
 
         let report = run(&workspace, &FakeGit::default(), options.clone()).unwrap();
@@ -923,6 +990,7 @@ mod tests {
                 path: None,
                 area: None,
                 write: true,
+                text: false,
             },
         )
         .unwrap();
@@ -947,6 +1015,7 @@ mod tests {
                 path: None,
                 area: None,
                 write: true,
+                text: false,
             },
         )
         .unwrap();
@@ -967,7 +1036,7 @@ mod tests {
                 "packages/billing/src/invoice.ts",
                 b"// TODO: totals\n".to_vec(),
             ),
-            ("README.md", b"TODO at root\n".to_vec()),
+            ("README.md", b"<!-- TODO: root note -->\n".to_vec()),
         ]);
         let repo_area =
             id::normalize_area(&dir.path().file_name().unwrap().to_string_lossy()).unwrap();
@@ -978,6 +1047,7 @@ mod tests {
                 path: None,
                 area: None,
                 write: false,
+                text: false,
             },
         )
         .unwrap();
@@ -1001,6 +1071,7 @@ mod tests {
                 path: None,
                 area: Some("billing"),
                 write: false,
+                text: false,
             },
         )
         .unwrap();
@@ -1026,6 +1097,7 @@ mod tests {
                 path: Some("src"),
                 area: Some("auth"),
                 write: false,
+                text: false,
             },
         )
         .unwrap();
@@ -1044,6 +1116,7 @@ mod tests {
                 path: Some("src/b.rs"),
                 area: Some("auth"),
                 write: false,
+                text: false,
             },
         )
         .unwrap();
@@ -1065,6 +1138,7 @@ mod tests {
                 path: None,
                 area: Some("auth"),
                 write: false,
+                text: false,
             },
         )
         .unwrap();
@@ -1096,6 +1170,7 @@ mod tests {
                     path: None,
                     area: Some("auth"),
                     write: true,
+                    text: false,
                 },
             )
             .unwrap();
@@ -1135,6 +1210,7 @@ mod tests {
                 path: None,
                 area: Some("auth"),
                 write: false,
+                text: false,
             },
         )
         .unwrap();
@@ -1151,6 +1227,7 @@ mod tests {
                 path: None,
                 area: Some("auth"),
                 write: true,
+                text: false,
             },
         )
         .unwrap();
@@ -1188,6 +1265,7 @@ mod tests {
                 path: None,
                 area: Some("auth"),
                 write: true,
+                text: false,
             },
         )
         .unwrap_err();
@@ -1214,6 +1292,7 @@ mod tests {
                 path: None,
                 area: Some("Bad"),
                 write: true,
+                text: false,
             },
         )
         .unwrap_err();
@@ -1226,6 +1305,7 @@ mod tests {
                 path: Some("missing"),
                 area: None,
                 write: false,
+                text: false,
             },
         )
         .unwrap_err();
@@ -1238,6 +1318,7 @@ mod tests {
                 path: Some("../outside"),
                 area: None,
                 write: false,
+                text: false,
             },
         )
         .unwrap_err();

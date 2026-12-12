@@ -103,6 +103,7 @@ A task with a place in the code lives in the comment itself:
 - `FIXME(id)` and `HACK(id)` work the same way.
 - Plain `TODO` comments without an ID are fine. `tonka adopt` gives them an ID and rewrites the comment in place; it is a dry run unless `--write` is passed.
 - The scanner does not try to understand comment syntax. It runs one strict regex over every text file that is not ignored, so it works in any language and also finds anchors in Markdown docs. The ID format makes false positives rare. Detecting real comments in 50+ languages is a project of its own and buys very little here.
+- `adopt` is the exception, and on purpose: it writes into other people's files, so it reads the comment syntax of the languages it knows and only rewrites a marker inside a real comment. Finding an anchor that already has an ID and adding an ID to a plain `TODO` carry different risks.
 
 ```
 \b(TODO|FIXME|HACK)\(([a-z][a-z0-9]*-[0-9a-hjkmnp-tv-z]{4})\)
@@ -209,7 +210,7 @@ See [ADR-0003](docs/adr/0003-id-format.md).
 | `tonka review [--base REF]` | Work the branch adds against its base: items, anchors, linked commits and unlinked commits. Read-only |
 | `tonka resume [id]` | Bounded state of one item for a new session: status, title, description, anchors, commits and, for a done item, the closing commit. `--limit N` defaults to 5; the ID defaults to the start of the current branch name |
 | `tonka near <path[:line]>` | Items anchored in a file or directory, plus commits that touched the path. The exact line ranks first, then other anchors, then commits. Read-only |
-| `tonka adopt [path] [--area A] [--write]` | Gives plain TODOs an ID. Dry run unless `--write` is passed |
+| `tonka adopt [path] [--area A] [--text] [--write]` | Gives plain TODOs in comments an ID. Dry run unless `--write` is passed |
 | `tonka done <id> [--discard]` | Deletes the item's file. `--discard` allows loss of uncommitted item text. Anchors still block closure |
 | `tonka lint [--changed] [--format github]` | Checks anchors, item files and trailers. For CI and pre-commit |
 | `tonka hook install` | Installs the `commit-msg` hook that adds trailers from the branch name |
@@ -238,7 +239,7 @@ It rewrites other people's code, so it is careful by default.
 - Only uppercase plain `TODO` is adopted. `TODO(...)`, `FIXME` and `HACK` are left alone, so a malformed anchor is never rewritten.
 - The area comes from `--area` or from the path (`packages/auth/...` becomes `auth`).
 - Line endings and encoding are preserved. CRLF files stay CRLF, and UTF-8 and UTF-16 BOMs survive.
-- It shares the scanner's regex, so a `TODO` inside a string or a document is adopted too. The dry-run diff is the review step; a path target or `.ignore` narrows the scan.
+- It only rewrites `TODO` inside a real comment. Strings, templates, regexes and identifiers are code, and so are documentation comments and Markdown text. The language comes from the file extension; a format it does not read is skipped with one warning, and `--text` restores the older textual search for it.
 - IDs are generated per run, so a later `--write` can use different suffixes than the dry run.
 - No commit. The new item files and the rewritten sources stay in the working tree for review.
 

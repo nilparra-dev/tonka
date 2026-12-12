@@ -305,7 +305,7 @@ fn adopt_uses_one_area_or_derives_it_per_path() {
     let repo = Repo::git_init();
     repo.write("packages/auth/src/login.ts", "// TODO: challenge\n");
     repo.write("packages/billing/src/invoice.ts", "// TODO: totals\n");
-    repo.write("README.md", "TODO at root\n");
+    repo.write("README.md", "<!-- TODO: root note -->\n");
     let fallback = repo
         .path()
         .file_name()
@@ -461,7 +461,7 @@ fn adopt_targets_a_file_a_directory_and_a_path_with_spaces() {
     let repo = Repo::git_init();
     repo.write("src/a.ts", "// TODO: alpha\n");
     repo.write("src/b.ts", "// TODO: beta\n");
-    repo.write("docs/my plan.md", "// TODO: plan the work\n");
+    repo.write("docs/my plan.md", "<!-- TODO: plan the work -->\n");
 
     let file = json_doc(&repo.tonka(&["adopt", "docs/my plan.md", "--json"]).stdout);
     assert_eq!(item_paths(&file), ["docs/my plan.md"]);
@@ -824,7 +824,7 @@ fn adopt_dot_in_a_subfolder_leaves_the_other_folder_alone() {
 fn adopt_resolves_targets_from_the_current_directory() {
     let repo = Repo::git_init();
     repo.write("api/code.rs", "// TODO: api\n");
-    repo.write("docs/my plan.md", "// TODO: plan\n");
+    repo.write("docs/my plan.md", "<!-- TODO: plan -->\n");
     repo.write("web/code.rs", "// TODO: web\n");
     repo.write("web/src/app.ts", "// TODO: app\n");
 
@@ -895,4 +895,195 @@ fn adopt_resolves_targets_from_the_current_directory() {
     // Nothing was written by any of the above.
     assert!(repo.item_ids().is_empty());
     assert!(!repo.path().join("TONKA").exists());
+}
+
+/// The plan's case: an identifier called `TODO` is not a marker, and only the
+/// comment line changes.
+#[test]
+fn adopt_only_touches_a_comment_and_leaves_code_alone() {
+    let repo = Repo::git_init();
+    let source = "const TODO = 1;\n// TODO: update auth\nconsole.log(TODO);\n";
+    repo.write("src/auth.ts", source);
+    let before = read_bytes(&repo, "src/auth.ts");
+
+    let dry = repo.tonka(&["adopt", "src/auth.ts"]);
+    assert_eq!(dry.code, 0, "{}", dry.stderr);
+    assert_eq!(dry.stderr, "");
+    let items = item_lines(&dry.stdout);
+    assert_eq!(items.len(), 1, "{}", dry.stdout);
+    let (_, path, line, title) = &items[0];
+    assert_eq!(path, "src/auth.ts");
+    assert_eq!(*line, 2);
+    assert_eq!(title, "update auth");
+    assert!(dry.stdout.contains("@@ -1,3 +1,3 @@"), "{}", dry.stdout);
+    assert_eq!(read_bytes(&repo, "src/auth.ts"), before.as_slice());
+
+    let write = repo.tonka(&["adopt", "src/auth.ts", "--write"]);
+    assert_eq!(write.code, 0, "{}", write.stderr);
+    let written = item_lines(&write.stdout);
+    assert_eq!(written.len(), 1, "{}", write.stdout);
+    let id = &written[0].0;
+    assert_eq!(
+        repo.read("src/auth.ts"),
+        format!("const TODO = 1;\n// TODO({id}): update auth\nconsole.log(TODO);\n")
+    );
+}
+
+/// Strings, templates and regexes are code; block comments and comments after
+/// code are not.
+#[test]
+fn adopt_skips_strings_templates_and_regexes() {
+    let repo = Repo::git_init();
+    let source = "\
+const a = \"TODO: inside a string\";
+const b = `TODO: inside a template`;
+const re = /TODO: inside a regex/ flags;
+const div = a / b / c;
+/* TODO: inside a block comment */
+const c = 1; // TODO: inline first TODO: inline second
+";
+    repo.write("src/mixed.ts", source);
+    let before = read_bytes(&repo, "src/mixed.ts");
+
+    let run = repo.tonka(&["adopt", "src/mixed.ts"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(run.stderr, "");
+    let rows: Vec<(u64, String)> = item_lines(&run.stdout)
+        .into_iter()
+        .map(|(_, _, line, title)| (line, title))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (5, "inside a block comment".to_owned()),
+            (6, "inline first".to_owned()),
+            (6, "inline second".to_owned()),
+        ],
+        "{}",
+        run.stdout
+    );
+
+    // A dry run changes nothing, and the strings keep their text.
+    assert_eq!(read_bytes(&repo, "src/mixed.ts"), before.as_slice());
+
+    let write = repo.tonka(&["adopt", "src/mixed.ts", "--write"]);
+    assert_eq!(write.code, 0, "{}", write.stderr);
+    let ids: Vec<String> = item_lines(&write.stdout)
+        .into_iter()
+        .map(|row| row.0)
+        .collect();
+    assert_eq!(ids.len(), 3, "{}", write.stdout);
+    assert_eq!(
+        repo.read("src/mixed.ts"),
+        format!(
+            "const a = \"TODO: inside a string\";\n\
+             const b = `TODO: inside a template`;\n\
+             const re = /TODO: inside a regex/ flags;\n\
+             const div = a / b / c;\n\
+             /* TODO({}): inside a block comment */\n\
+             const c = 1; // TODO({}): inline first TODO({}): inline second\n",
+            ids[0], ids[1], ids[2]
+        )
+    );
+}
+
+/// Documentation is prose, not a work marker: Rust doc comments and Markdown
+/// text stay as they are, while a real comment is adopted.
+#[test]
+fn adopt_leaves_documentation_alone() {
+    let repo = Repo::git_init();
+    repo.write(
+        "src/lib.rs",
+        "/// TODO: document the parser\n//! TODO: explain the module\n// TODO: real work\n",
+    );
+    repo.write(
+        "NOTES.md",
+        "TODO: buy milk\n\n```ts\n// TODO: example\n```\n\n<!-- TODO: html note -->\n",
+    );
+
+    let doc = json_doc(&repo.tonka(&["adopt", "--json"]).stdout);
+    let rows: Vec<(&str, &str)> = doc["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| {
+            (
+                item["path"].as_str().unwrap(),
+                item["title"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [("NOTES.md", "html note"), ("src/lib.rs", "real work")],
+        "{doc}"
+    );
+}
+
+/// A format `adopt` cannot read is skipped with one warning that names it, and
+/// `--text` scans it anyway.
+#[test]
+fn adopt_skips_a_format_it_cannot_read() {
+    let repo = Repo::git_init();
+    repo.write("notes.txt", "TODO: rotate the keys\n");
+    repo.write("src/app.ts", "// TODO: real work\n");
+
+    let run = repo.tonka(&["adopt"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let items = item_lines(&run.stdout);
+    assert_eq!(items.len(), 1, "{}", run.stdout);
+    assert_eq!(items[0].3, "real work");
+    assert_eq!(
+        run.stderr,
+        "tonka: warning: 1 file with plain TODOs in a format adopt does not read \
+         was skipped: notes.txt; pass --text to scan them as text\n"
+    );
+
+    // JSON keeps one document on stdout; the warning stays on stderr.
+    let json = repo.tonka(&["adopt", "--json"]);
+    assert_eq!(json.code, 0, "{}", json.stderr);
+    assert_eq!(json.stderr, run.stderr);
+    assert_eq!(item_paths(&json_doc(&json.stdout)), ["src/app.ts"]);
+
+    // `--text` reads the whole file as text and has nothing to warn about.
+    let text = repo.tonka(&["adopt", "--text", "--json"]);
+    assert_eq!(text.code, 0, "{}", text.stderr);
+    assert_eq!(text.stderr, "");
+    assert_eq!(
+        item_paths(&json_doc(&text.stdout)),
+        ["notes.txt", "src/app.ts"]
+    );
+}
+
+/// `--text` keeps the broad search for the cases the comment rules skip.
+#[test]
+fn adopt_text_mode_matches_strings_and_documentation() {
+    let repo = Repo::git_init();
+    repo.write(
+        "src/a.ts",
+        "const a = \"TODO: in a string\";\n// TODO: in a comment\n",
+    );
+    repo.write("notes.md", "TODO: in prose\n");
+
+    let doc = json_doc(&repo.tonka(&["adopt", "--text", "--json"]).stdout);
+    let rows: Vec<(&str, &str)> = doc["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| {
+            (
+                item["path"].as_str().unwrap(),
+                item["title"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("notes.md", "in prose"),
+            ("src/a.ts", "in a string\";"),
+            ("src/a.ts", "in a comment"),
+        ],
+        "{doc}"
+    );
 }

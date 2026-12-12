@@ -54,7 +54,7 @@ tonka why <file:line>        items linked to the commit; --explain checks line a
 tonka review [--base REF]    work in the branch against its base
 tonka resume [id]            title, description, anchors and commits; --limit N
 tonka near <path[:line]>     items anchored in the file and commits that touched it
-tonka adopt [path]           plain TODOs to items; --area A; --write applies
+tonka adopt [path]           plain TODOs in comments to items; --area A; --write
 tonka ls [--area A]          open items: id, anchor count, title, owners
 tonka ls --done              closed items: id, closing commit, title, owners
 tonka init                   create TONKA/ and add the work-tracking line to AGENTS.md
@@ -63,6 +63,8 @@ tonka done <id>              close a committed item once all anchors are gone
 tonka lint [--changed]       check anchors, TONKA/ and trailers; exit 1 on problems
 
 adopt paths resolve from the current folder; no path means the repo root.
+adopt reads the comment syntax of the file's language, so a TODO in a string,
+a regex or a doc comment stays. --text matches anywhere as plain text.
 
 Commit the item with its `TODO(<id>): <step>` comments. Remove each comment
 when its step is done. Commit the deletion after closing the item. On a branch

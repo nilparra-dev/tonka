@@ -3,10 +3,8 @@
 
 use std::collections::HashSet;
 use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
-
-use tempfile::NamedTempFile;
 
 use crate::git::{Git, ShellGit};
 use crate::history::ItemsHistory;
@@ -17,7 +15,7 @@ use crate::items::{
 };
 use crate::lint;
 use crate::scan::{self, Anchor, Scan};
-use crate::{Error, Result};
+use crate::{Error, Result, atomic};
 
 /// How many IDs to try when a concurrent writer creates the same item file.
 const MAX_ATTEMPTS: usize = 100;
@@ -188,15 +186,15 @@ impl Workspace {
         self.writable_items()?;
 
         let agents_path = self.root.join(AGENTS_FILE);
-        let existing = match fs::read_to_string(&agents_path) {
-            Ok(content) => content,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => String::new(),
+        let (existing, exists) = match fs::read_to_string(&agents_path) {
+            Ok(content) => (content, true),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => (String::new(), false),
             Err(err) => return Err(Error::io(&agents_path, err)),
         };
         let items_path = self.items_path();
         let changed = !existing.contains(AGENTS_MARKER);
         if changed {
-            let mut content = existing;
+            let mut content = existing.clone();
             if content.is_empty() {
                 content.push_str("# Agent instructions\n\n");
             } else {
@@ -206,7 +204,21 @@ impl Workspace {
                 content.push('\n');
             }
             content.push_str(AGENTS_SECTION);
-            fs::write(&agents_path, content).map_err(|err| Error::io(&agents_path, err))?;
+            // Another tool may append to AGENTS.md at any time. Replace it only
+            // while it still holds what was read, and never leave it half
+            // written.
+            let expected = exists.then_some(existing.as_bytes());
+            match atomic::replace_if_unchanged(&agents_path, expected, content.as_bytes()) {
+                Ok(()) => {}
+                Err(atomic::ReplaceError::Changed) => {
+                    return Err(Error::invalid(
+                        "AGENTS.md changed while init was running, review it and retry",
+                    ));
+                }
+                Err(atomic::ReplaceError::Io(err)) => {
+                    return Err(Error::io(&agents_path, err));
+                }
+            }
         }
         Ok(Init {
             items_path,
@@ -281,15 +293,27 @@ impl Workspace {
         self.writable_items()?;
         self.ensure_items_dir()?;
 
-        let mut created: Vec<PathBuf> = Vec::new();
+        let mut created: Vec<(&Item, Vec<u8>)> = Vec::new();
         for item in items {
+            let bytes = item.file_bytes();
             match self.write_new_item(item) {
-                Ok(()) => created.push(self.item_path(&item.id)),
+                Ok(()) => created.push((item, bytes)),
                 Err(err) => {
                     let mut problems = Vec::new();
-                    for path in created {
-                        if let Err(err) = fs::remove_file(&path) {
-                            problems.push(format!("{}: {err}", path.display()));
+                    for (item, bytes) in created {
+                        let path = self.item_path(&item.id);
+                        // Remove only a file that still holds this run's line.
+                        match fs::read(&path) {
+                            Ok(current) if current == bytes => {
+                                if let Err(err) = fs::remove_file(&path) {
+                                    problems.push(format!("{}: {err}", path.display()));
+                                }
+                            }
+                            Ok(_) => problems.push(format!(
+                                "kept {}: it changed after tonka wrote it",
+                                path.display()
+                            )),
+                            Err(err) => problems.push(format!("{}: {err}", path.display())),
                         }
                     }
                     if problems.is_empty() {
@@ -423,17 +447,10 @@ impl Workspace {
         if readme.exists() {
             return Ok(());
         }
-        let mut tmp = NamedTempFile::new_in(&dir).map_err(|err| Error::io(&dir, err))?;
-        tmp.write_all(README_CONTENT.as_bytes())
-            .map_err(|err| Error::io(&readme, err))?;
-        tmp.flush().map_err(|err| Error::io(&readme, err))?;
-        match tmp.persist_noclobber(&readme) {
-            Ok(_) => {
-                make_readable(&readme);
-                Ok(())
-            }
-            Err(err) if err.error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
-            Err(err) => Err(Error::io(&readme, err.error)),
+        match atomic::create_new(&readme, README_CONTENT.as_bytes()) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+            Err(err) => Err(Error::io(&readme, err)),
         }
     }
 
@@ -466,18 +483,7 @@ impl Workspace {
     /// temporary file is unique, so two `tonka new` runs in one worktree
     /// don't write over each other.
     fn write_new_item(&self, item: &Item) -> io::Result<()> {
-        let dir = self.items_path();
-        let mut tmp = NamedTempFile::new_in(&dir)?;
-        tmp.write_all(item.to_line().as_bytes())?;
-        tmp.write_all(b"\n")?;
-        tmp.flush()?;
-        match tmp.persist_noclobber(self.item_path(&item.id)) {
-            Ok(_) => {
-                make_readable(&self.item_path(&item.id));
-                Ok(())
-            }
-            Err(err) => Err(err.error),
-        }
+        atomic::create_new(&self.item_path(&item.id), &item.file_bytes())
     }
 }
 
@@ -498,18 +504,6 @@ fn missing_item(items: &Items, id: &Id) -> Error {
     }
     Error::invalid(format!("{id} is not open in {FILE_NAME}"))
 }
-
-/// `NamedTempFile` creates 0600 files on Unix. Item files are read by people
-/// and tools other than the one that created them, so make them group/world
-/// readable like a normal file created by `fs::write`.
-#[cfg(unix)]
-fn make_readable(path: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o644));
-}
-
-#[cfg(not(unix))]
-fn make_readable(_path: &Path) {}
 
 #[cfg(test)]
 mod tests {

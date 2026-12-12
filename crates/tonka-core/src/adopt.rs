@@ -17,7 +17,7 @@ use crate::history::ItemsHistory;
 use crate::id::{self, Id};
 use crate::items::{FILE_NAME, Item};
 use crate::workspace::Workspace;
-use crate::{Error, Result, comment};
+use crate::{Error, Result, atomic, comment};
 
 /// Context lines before and after each change in a unified diff.
 const CONTEXT: usize = 3;
@@ -574,82 +574,102 @@ fn build_planned_file(
 }
 
 /// Writes the item files, then the source files. Any failure after the item
-/// files exist restores the sources already written and removes every item
-/// file created in this run.
+/// files exist puts back the sources this run wrote and removes the item files
+/// it created. Nothing is ever restored or removed blindly: a file that no
+/// longer holds the bytes this run wrote is someone else's and is kept.
 fn write_sources(workspace: &Workspace, files: &[PlannedFile], items: &[Item]) -> Result<()> {
     let mut written: Vec<&PlannedFile> = Vec::new();
-    let mut failure: Option<(Error, Option<&PlannedFile>)> = None;
+    let mut failure = None;
     for file in files {
-        // Re-read before overwriting, so an edit made during the scan is never
-        // lost.
-        let current = match fs::read(&file.absolute) {
-            Ok(current) => current,
-            Err(err) => {
-                failure = Some((Error::io(&file.absolute, err), None));
-                break;
-            }
-        };
-        if current != file.original {
-            failure = Some((
-                Error::invalid(format!(
+        // Re-read right before replacing, so an edit made during the scan is
+        // never lost.
+        match atomic::replace_if_unchanged(&file.absolute, Some(&file.original), &file.new_bytes) {
+            Ok(()) => written.push(file),
+            Err(atomic::ReplaceError::Changed) => {
+                failure = Some(Error::invalid(format!(
                     "{} changed during adopt, review the file and retry",
                     file.path
-                )),
-                None,
-            ));
-            break;
-        }
-        match fs::write(&file.absolute, &file.new_bytes) {
-            Ok(()) => written.push(file),
-            Err(err) => {
-                // A failed write may have truncated or partly written the
-                // file. Restore it unless it still matches the original.
-                failure = Some((Error::io(&file.absolute, err), Some(file)));
+                )));
+                break;
+            }
+            Err(atomic::ReplaceError::Io(err)) => {
+                failure = Some(Error::io(Path::new(&file.path), err));
                 break;
             }
         }
     }
-    let Some((err, failed)) = failure else {
+    let Some(err) = failure else {
         return Ok(());
     };
 
+    let (kept, mut problems) = restore_sources(&written);
+    problems.extend(remove_items(workspace, items));
+
+    if problems.is_empty() && kept.is_empty() {
+        return Err(err);
+    }
+    let mut message = err.to_string();
+    if !kept.is_empty() {
+        message.push_str(&format!(
+            "; kept later changes in {}: their anchors now point at removed items, \
+             review the files and run adopt again",
+            kept.join(", ")
+        ));
+    }
+    if !problems.is_empty() {
+        message.push_str(&format!("; rollback failed: {}", problems.join("; ")));
+    }
+    Err(Error::invalid(message))
+}
+
+/// Puts back the sources this run wrote, newest first. Returns the paths that
+/// were kept because someone edited them after the write, and the problems
+/// that stopped a restore.
+fn restore_sources(written: &[&PlannedFile]) -> (Vec<String>, Vec<String>) {
+    let mut kept = Vec::new();
     let mut problems = Vec::new();
-    if let Some(file) = failed {
+    for file in written.iter().rev() {
         match fs::read(&file.absolute) {
-            Ok(current) if current == file.original => {}
-            Ok(_) => {
-                if let Err(err) = fs::write(&file.absolute, &file.original) {
+            // Still exactly what this run wrote: safe to undo.
+            Ok(current) if current == file.new_bytes => {
+                if let Err(err) = atomic::replace(&file.absolute, &file.original) {
                     problems.push(format!("could not restore {}: {err}", file.path));
                 }
             }
+            // Already back to the original, nothing to do.
+            Ok(current) if current == file.original => {}
+            // Someone edited it after adopt wrote it. Keep their work.
+            Ok(_) => kept.push(file.path.clone()),
             Err(err) => problems.push(format!(
-                "could not check {} after a failed write: {err}",
+                "could not check {} while restoring: {err}",
                 file.path
             )),
         }
     }
-    for file in written.iter().rev() {
-        if let Err(err) = fs::write(&file.absolute, &file.original) {
-            problems.push(format!("could not restore {}: {err}", file.path));
-        }
-    }
-    for item in items {
-        let path = workspace.item_path(&item.id);
-        match fs::remove_file(&path) {
-            Ok(()) => {}
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-            Err(err) => problems.push(format!("could not remove {}: {err}", path.display())),
-        }
-    }
-    if problems.is_empty() {
-        return Err(err);
-    }
-    Err(Error::invalid(format!(
-        "{err}; rollback failed: {}",
-        problems.join("; ")
-    )))
+    (kept, problems)
 }
 
+/// Removes the item files this run created, but only while they still hold
+/// the line this run wrote.
+fn remove_items(workspace: &Workspace, items: &[Item]) -> Vec<String> {
+    let mut problems = Vec::new();
+    for item in items {
+        let path = workspace.item_path(&item.id);
+        let name = format!("{FILE_NAME}/{}", item.id);
+        let expected = item.file_bytes();
+        match fs::read(&path) {
+            Ok(current) if current == expected => {
+                if let Err(err) = fs::remove_file(&path) {
+                    problems.push(format!("could not remove {name}: {err}"));
+                }
+            }
+            Ok(_) => problems.push(format!("kept {name}: it changed after adopt wrote it")),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => problems.push(format!("could not check {name}: {err}")),
+        }
+    }
+    problems
+}
 /// A unified diff of two versions with the same number of lines. Only
 /// substitutions are expected; changed runs print every `-` line before the
 /// matching `+` lines.
@@ -1278,6 +1298,69 @@ mod tests {
         assert_eq!(fs::read_dir(workspace.items_path()).unwrap().count(), 1);
 
         fs::set_permissions(&blocked, original_permissions).unwrap();
+    }
+
+    /// A rollback must not undo work someone else did after adopt wrote a file.
+    #[test]
+    fn a_rollback_keeps_a_source_that_changed_after_the_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("a.rs");
+        let edited = dir.path().join("z.rs");
+        let first_original = b"// TODO: first\n".to_vec();
+        let edited_original = b"// TODO: second\n".to_vec();
+        let first_written = format!("// {}\n", marker("TODO", "auth-7f3k", ": first")).into_bytes();
+        let edited_written =
+            format!("// {}\n", marker("TODO", "auth-7f3m", ": second")).into_bytes();
+        // The run wrote both files before it failed.
+        fs::write(&first, &first_written).unwrap();
+        fs::write(&edited, &edited_written).unwrap();
+        // Someone edits the second one afterwards.
+        let mut kept_by_hand = edited_written.clone();
+        kept_by_hand.extend_from_slice(b"// kept by hand\n");
+        fs::write(&edited, &kept_by_hand).unwrap();
+
+        let files = [
+            PlannedFile {
+                path: "a.rs".to_owned(),
+                absolute: first.clone(),
+                original: first_original.clone(),
+                new_bytes: first_written,
+                diff: String::new(),
+            },
+            PlannedFile {
+                path: "z.rs".to_owned(),
+                absolute: edited.clone(),
+                original: edited_original,
+                new_bytes: edited_written,
+                diff: String::new(),
+            },
+        ];
+        let refs: Vec<&PlannedFile> = files.iter().collect();
+
+        let (kept, problems) = restore_sources(&refs);
+        assert_eq!(kept, ["z.rs"]);
+        assert!(problems.is_empty(), "{problems:?}");
+        // The untouched file is back, the edited one is left alone.
+        assert_eq!(fs::read(&first).unwrap(), first_original);
+        assert_eq!(fs::read(&edited).unwrap(), kept_by_hand);
+    }
+
+    /// The same rule for item files: only this run's own line is removed.
+    #[test]
+    fn a_rollback_keeps_an_item_file_that_changed() {
+        let dir = workspace(&[]);
+        let workspace = Workspace::new(dir.path());
+        let ours = Item::new(Id::parse("auth-7f3k").unwrap(), "ours", &[], None).unwrap();
+        let theirs = Item::new(Id::parse("auth-7f3m").unwrap(), "theirs", &[], None).unwrap();
+        fs::write(workspace.item_path(&ours.id), ours.file_bytes()).unwrap();
+        let changed = b"auth-7f3m  edited by hand\n";
+        fs::write(workspace.item_path(&theirs.id), changed).unwrap();
+
+        let problems = remove_items(&workspace, &[ours.clone(), theirs.clone()]);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].contains("auth-7f3m"), "{problems:?}");
+        assert!(!workspace.item_path(&ours.id).exists());
+        assert_eq!(fs::read(workspace.item_path(&theirs.id)).unwrap(), changed);
     }
 
     #[test]

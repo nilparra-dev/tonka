@@ -430,6 +430,45 @@ fn adopt_round_trips_crlf_and_boms() {
 }
 
 #[test]
+fn adopt_keeps_a_last_line_without_a_newline() {
+    let repo = Repo::git_init();
+    repo.write("src/end.ts", "const a = 1;\n// TODO: keep the last line");
+    let before = read_bytes(&repo, "src/end.ts");
+
+    let dry = repo.tonka(&["adopt", "src/end.ts"]);
+    assert_eq!(dry.code, 0, "{}", dry.stderr);
+    assert_eq!(read_bytes(&repo, "src/end.ts"), before.as_slice());
+
+    let run = repo.tonka(&["adopt", "src/end.ts", "--write"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let items = item_lines(&run.stdout);
+    assert_eq!(items.len(), 1, "{}", run.stdout);
+    let id = &items[0].0;
+    // No newline is added at the end.
+    assert_eq!(
+        repo.read("src/end.ts"),
+        format!("const a = 1;\n// TODO({id}): keep the last line")
+    );
+}
+
+/// Replacing through a temporary must keep the mode of a script.
+#[cfg(unix)]
+#[test]
+fn adopt_write_keeps_the_file_mode() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let repo = Repo::git_init();
+    repo.write("scripts/build.sh", "#!/bin/sh\n# TODO: fail on error\n");
+    let path = repo.path().join("scripts/build.sh");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o750)).unwrap();
+
+    let run = repo.tonka(&["adopt", "scripts/build.sh", "--write"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o750, "the script must stay executable");
+}
+
+#[test]
 fn adopt_leaves_existing_and_malformed_anchors_alone() {
     let repo = Repo::git_init();
     let source = "// TODO(auth-7f3k): anchored\n\

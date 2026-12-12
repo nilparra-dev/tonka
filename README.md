@@ -241,6 +241,8 @@ One file per open item, named by its ID. The README's first line is the format v
 
 The first line of `TONKA/README` must be `# tonka 2`. `tonka init` creates a missing README but refuses to overwrite an existing one with an invalid header.
 
+If your repository still has a single `TONKA` file, follow the [migration guide](docs/migration.md) to split the open items and find older closures in Git.
+
 Each item fits on one line. A standalone `|` separates the description, so `tonka new` rejects it anywhere in a title. Titles like `a|b` are valid. Longer descriptions belong in a PR or an ADR.
 
 ## Checks

@@ -373,6 +373,99 @@ mod tests {
     }
 
     #[test]
+    fn generated_items_round_trip_through_editor_and_canonical_formats() {
+        for key in ["auth-7f3k", "bill-2m9q"] {
+            for gap in [" ", "\t  ", "\n", "\u{2003}"] {
+                let title = format!("  café|茶{gap}@mention ");
+                for owners in [vec![], vec!["@a.b".into(), "李_2-x".into()]] {
+                    for (description, expected) in [
+                        (None, None),
+                        (Some("  "), None),
+                        (Some("a\t |  b @user"), Some("a | b @user")),
+                    ] {
+                        let item = Item::new(id(key), &title, &owners, description).unwrap();
+                        assert_eq!(item.title, "café|茶 @mention");
+                        assert_eq!(item.owners.len(), owners.len());
+                        if !owners.is_empty() {
+                            assert_eq!(item.owners, ["a.b", "李_2-x"]);
+                        }
+                        assert_eq!(item.description.as_deref(), expected);
+                        let line = item.to_line();
+                        assert_eq!(parse_item_line(&line).unwrap(), item);
+                        assert_eq!(item.file_bytes(), format!("{line}\n").as_bytes());
+                        for file in [
+                            line.clone(),
+                            format!("{line}\n"),
+                            format!("\u{feff}\r\n{line}\r\n\r\n"),
+                        ] {
+                            let parsed = parse_item_file(&file).unwrap();
+                            assert_eq!(parsed, item);
+                            assert_eq!(parsed.file_bytes(), item.file_bytes());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn generated_invalid_creations_leave_the_workspace_intact() {
+        use crate::{fake::FakeGit, workspace::Workspace};
+        use std::fs;
+
+        let dir = tempfile::tempdir().unwrap();
+        let ws = Workspace::new(dir.path());
+        let git = FakeGit::default();
+        for initialized in [false, true] {
+            if initialized {
+                ws.init().unwrap();
+                fs::write(ws.item_path(&id("auth-7f3k")), "auth-7f3k  Keep\r\n").unwrap();
+            }
+            let snapshot = || {
+                if !ws.items_path().try_exists().unwrap() {
+                    return None;
+                }
+                Some(
+                    fs::read_dir(ws.items_path())
+                        .unwrap()
+                        .map(|entry| {
+                            let path = entry.unwrap().path();
+                            let bytes = fs::read(&path).unwrap();
+                            (path, bytes)
+                        })
+                        .collect::<std::collections::BTreeMap<_, _>>(),
+                )
+            };
+            let before = snapshot();
+            for description in [None, Some("text | @name")] {
+                for (area, title, owner) in [
+                    ("bad area", "valid", "ana"),
+                    ("auth", "\t\u{2003}", "ana"),
+                    ("auth", "a\t|\nb", "ana"),
+                    ("auth", "| start", "ana"),
+                    ("auth", "end |", "ana"),
+                    ("auth", "valid", "@"),
+                    ("auth", "valid", "bad name"),
+                    ("auth", "valid", "@@name"),
+                ] {
+                    let result = ws.create_item(
+                        &git,
+                        area,
+                        title,
+                        &["first".into(), owner.into()],
+                        description,
+                    );
+                    assert!(
+                        matches!(result, Err(Error::Invalid(_))),
+                        "{area} {title:?} {owner}: {result:?}"
+                    );
+                    assert_eq!(snapshot(), before);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn parses_full_line() {
         let item =
             parse_item_line("auth-7f3k  Passkey login  @nil @ana  | Store credentials | per user.")

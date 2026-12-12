@@ -226,7 +226,6 @@ fn old_hunk_start(rest: &str) -> Option<u64> {
 /// untracked files, which count as changed in full.
 #[derive(Clone, Debug, Default)]
 pub struct ChangedLines {
-    // TODO(test-mwq8): Exercise generated items, diffs and history records.
     /// Inclusive ranges of new-file line numbers.
     ranges: HashMap<String, Vec<(u64, u64)>>,
     whole_files: HashSet<String>,
@@ -539,6 +538,73 @@ diff --git a/TONKA b/TONKA
 @@ -1,0 +2 @@
 +auth-7f3k  New
 ";
+
+    #[test]
+    fn generated_zero_context_edits_keep_old_and_new_coordinates_separate() {
+        fn span(before: u64, count: u64) -> String {
+            match count {
+                0 => format!("{before},0"),
+                1 => (before + 1).to_string(),
+                _ => format!("{},{count}", before + 1),
+            }
+        }
+
+        for deleted in 0..=3 {
+            for inserted in 0..=3 {
+                if deleted == 0 && inserted == 0 {
+                    continue;
+                }
+                let mut diff = String::new();
+                let mut removed = Vec::new();
+                let mut added = HashSet::new();
+                for (path, offset) in [("a.rs", 0), ("src/two words.rs", 10)] {
+                    diff.push_str(&format!(
+                        "diff --git a/{path} b/{path}\n--- a/{path}\t\n+++ b/{path}\t\n"
+                    ));
+                    let mut old = offset;
+                    let mut new = offset;
+                    for (minus, plus) in [(deleted, inserted), (inserted, deleted)] {
+                        diff.push_str(&format!(
+                            "@@ -{} +{} @@ section\n",
+                            span(old, minus),
+                            span(new, plus)
+                        ));
+                        for text in ["-- a/decoy", "", "古"].into_iter().take(minus as usize) {
+                            old += 1;
+                            removed.push(RemovedLine {
+                                path: path.into(),
+                                line: old,
+                                text: text.into(),
+                            });
+                            diff.push_str(&format!("-{text}\n"));
+                        }
+                        for text in ["++ b/decoy", "", "新"].into_iter().take(plus as usize) {
+                            new += 1;
+                            added.insert((path, new));
+                            diff.push_str(&format!("+{text}\n"));
+                        }
+                        old += 2;
+                        new += 2;
+                    }
+                }
+                for patch in [&diff, &diff.replace('\n', "\r\n")] {
+                    let changed = ChangedLines::from_diff(patch, ["new.rs".into()]);
+                    assert_eq!(removed_lines(patch), removed, "{patch}");
+                    assert_eq!(changed.removed(), removed);
+                    for line in 1..=20 {
+                        assert!(changed.contains("new.rs", line));
+                        for path in ["a.rs", "src/two words.rs", "decoy"] {
+                            assert_eq!(
+                                changed.contains(path, line),
+                                added.contains(&(path, line)),
+                                "{path}:{line}\n{patch}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn reads_changed_lines() {

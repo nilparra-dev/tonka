@@ -3,8 +3,6 @@
 
 #![allow(dead_code)]
 
-// TODO(test-mwq8): Cover real repository layouts and legacy item migration.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

@@ -464,6 +464,7 @@ impl Workspace {
         match items.header() {
             Header::Current => Ok(Some(items)),
             Header::Missing if items.is_empty() => {
+                // TODO(items-n1gf): Check the actual header before accepting this directory.
                 // A concurrent writer may have created the directory but not
                 // the README yet. An empty directory is safe to initialize.
                 self.ensure_items_dir()?;

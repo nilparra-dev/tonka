@@ -74,6 +74,7 @@ impl ItemsHistory {
     /// not a deletion. For items closed more than once, the latest wins. A
     /// real file closure always wins over a `Work-Closed` trailer.
     pub fn closed_items(&self, open: &HashSet<Id>) -> Vec<ClosedItem> {
+        // TODO(items-n1gf): A later reopen must supersede a deletion in batch queries too.
         let mut closed: BTreeMap<Id, ClosedItem> = BTreeMap::new();
         for change in &self.changes {
             let added: HashSet<Id> = parse_lines(&change.added).map(|item| item.id).collect();

@@ -48,6 +48,7 @@ impl Item {
         if title.is_empty() {
             return Err(Error::invalid("the title is empty"));
         }
+        // TODO(items-n1gf): Check the separator at both title boundaries.
         if title.contains(DESCRIPTION_SEPARATOR) {
             return Err(Error::invalid(format!(
                 "the title can't contain {DESCRIPTION_SEPARATOR:?}, it separates the description"

@@ -501,6 +501,7 @@ fn title_from(text: &str) -> Option<String> {
     }
     let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
     // The item format uses ` | ` to separate the description.
+    // TODO(items-n1gf): Normalize standalone pipes at the edges too.
     let title = collapsed.replace(" | ", " - ");
     (!title.is_empty()).then_some(title)
 }

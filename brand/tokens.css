@@ -1,0 +1,16 @@
+:root {
+  --tonka-background: #000000;
+  --tonka-foreground: #f3f3f0;
+  --tonka-secondary: #999999;
+  --tonka-code: #909090;
+  --tonka-focus: #ffffff;
+  --tonka-decoration: #292929;
+
+  --tonka-sans: "Inter Variable", Inter, system-ui, sans-serif;
+  --tonka-mono: "Commit Mono", ui-monospace, Consolas, monospace;
+  --tonka-sans-features: "cv02", "cv03", "cv04", "cv11", "ss01";
+  --tonka-headline-weight: 540;
+  --tonka-headline-tracking: -0.055em;
+  --tonka-body-weight: 400;
+  --tonka-body-leading: 1.65;
+}

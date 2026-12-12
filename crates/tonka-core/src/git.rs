@@ -201,9 +201,14 @@ impl ShellGit {
     }
 }
 
+/// A pathspec git must read as a path, not as a glob. A folder named `[id]`
+/// is a real folder in routes such as `app/[id]/page.tsx`.
+fn literal(path: &str) -> String {
+    format!(":(literal){path}")
+}
+
 /// Fields are split by 0x1f, records by 0x1e, trailer values by 0x1d.
 const LOG_FORMAT: &str = "--format=%x1e%h%x1f%s%x1f%(trailers:key=Work,valueonly,separator=%x1d)";
-
 /// Same framing, but with the `Work-Closed` values after the `Work` ones.
 const CLOSED_FORMAT: &str = "--format=%x1e%h%x1f%s%x1f%(trailers:key=Work,valueonly,separator=%x1d)%x1f%(trailers:key=Work-Closed,valueonly,separator=%x1d)";
 
@@ -254,7 +259,8 @@ impl Git for ShellGit {
             "--dst-prefix=b/",
         ];
         args.extend(max.as_deref());
-        args.extend(["HEAD", "--", path]);
+        let spec = literal(path);
+        args.extend(["HEAD", "--", &spec]);
         Ok(parse_file_history(&self.stdout_or_error(&args)?))
     }
 
@@ -268,7 +274,8 @@ impl Git for ShellGit {
         // touched the path on a merged branch; see file_history.
         let mut args = vec!["log", "--full-history", LOG_FORMAT];
         args.extend(max.as_deref());
-        args.extend(["HEAD", "--", path]);
+        let spec = literal(path);
+        args.extend(["HEAD", "--", &spec]);
         Ok(parse_log(&self.stdout_or_error(&args)?))
     }
 
@@ -283,6 +290,7 @@ impl Git for ShellGit {
         if !self.has_head()? {
             return Ok(false);
         }
+        let spec = literal(path);
         // --full-history keeps a path that only exists on a merged branch;
         // see file_history.
         let out = self.stdout_or_error(&[
@@ -292,7 +300,7 @@ impl Git for ShellGit {
             "--format=%H",
             "HEAD",
             "--",
-            path,
+            &spec,
         ])?;
         Ok(!out.trim().is_empty())
     }
@@ -376,6 +384,7 @@ impl Git for ShellGit {
 
     fn blame(&self, path: &str, line: u64) -> Result<Option<String>> {
         let range = format!("{line},{line}");
+        // `blame` takes a plain file, not a pathspec: no `:(literal)` here.
         let out = self.stdout_or_error(&[
             "blame",
             "--line-porcelain",

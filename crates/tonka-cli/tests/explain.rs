@@ -148,3 +148,53 @@ fn without_explain_the_output_contract_is_unchanged() {
     assert!(!run.stdout.contains("anchor"), "{}", run.stdout);
     assert!(!run.stdout.contains("commit-only"), "{}", run.stdout);
 }
+
+/// A file git has never seen has no commit, but its working-tree anchor is
+/// still the reason the line is there.
+#[test]
+fn explains_an_anchor_in_an_untracked_file() {
+    let repo = repo();
+    repo.write("src/fresh.ts", "// TODO(auth-7f3k): fresh\n");
+
+    let report = run_json(&repo, &["why", "src/fresh.ts:1", "--explain", "--json"]);
+    assert!(report["commit"].is_null(), "{report}");
+    let items = report["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["id"], "auth-7f3k");
+    assert_eq!(items[0]["evidence"], json!(["anchor"]));
+
+    let run = repo.tonka(&["why", "src/fresh.ts:1", "--explain"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(run.stdout.contains("uncommitted"), "{}", run.stdout);
+
+    // Without --explain there is no anchor evidence, and still no error.
+    let run = repo.tonka(&["why", "src/fresh.ts:1"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(run.stdout.contains("uncommitted"), "{}", run.stdout);
+}
+
+#[test]
+fn a_missing_file_and_a_line_outside_it_are_clear_errors() {
+    let repo = repo();
+    repo.write("src/a.ts", "one\ntwo\n");
+    repo.commit("add work\n\nWork: auth-7f3k");
+
+    let missing = repo.tonka(&["why", "src/nope.ts:1", "--explain"]);
+    assert_eq!(missing.code, 2, "{}", missing.stderr);
+    assert_eq!(missing.stderr, "tonka: no such file: src/nope.ts\n");
+
+    let mut args = vec!["why", "src/nope.ts:1", "--explain", "--json"];
+    let json_run = repo.tonka(&args);
+    let doc: Value = serde_json::from_str(&json_run.stdout).unwrap();
+    assert_eq!(doc["error"]["code"], "invalid_input", "{doc}");
+    assert_eq!(doc["error"]["message"], "no such file: src/nope.ts");
+
+    args[1] = "src/a.ts:9";
+    let beyond = repo.tonka(&args);
+    assert_eq!(beyond.code, 2, "{}", beyond.stderr);
+    let doc: Value = serde_json::from_str(&beyond.stdout).unwrap();
+    assert_eq!(
+        doc["error"]["message"], "src/a.ts has 2 lines, there is no line 9",
+        "{doc}"
+    );
+}

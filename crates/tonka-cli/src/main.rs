@@ -338,7 +338,7 @@ fn run(cli: Cli) -> Result<ExitCode, Error> {
             let report = if explain {
                 why::explain(&git, items.as_ref(), workspace.root(), &path, line)?
             } else {
-                why::trace(&git, items.as_ref(), &path, line)?
+                why::trace(&git, items.as_ref(), workspace.root(), &path, line)?
             };
             emit(&output::why(&report, json, explain));
         }

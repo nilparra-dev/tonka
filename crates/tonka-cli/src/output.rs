@@ -62,6 +62,8 @@ tonka new \"title\" [--area A] create an item and print its id
 tonka done <id>              close a committed item once all anchors are gone
 tonka lint [--changed]       check anchors, TONKA/ and trailers; exit 1 on problems
 
+adopt paths resolve from the current folder; no path means the repo root.
+
 Commit the item with its `TODO(<id>): <step>` comments. Remove each comment
 when its step is done. Commit the deletion after closing the item. On a branch
 named <id>-topic, tonka hook install adds the trailer to future commits.

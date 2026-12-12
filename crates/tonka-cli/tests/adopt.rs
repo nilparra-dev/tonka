@@ -668,7 +668,7 @@ fn adopt_rejects_bad_areas_paths_and_outside_targets() {
             "path \"missing.ts\" does not exist",
         ),
         (
-            &["adopt", "src/../outside.ts"],
+            &["adopt", "../outside.ts"],
             "path is outside the repository",
         ),
         (
@@ -770,4 +770,129 @@ fn adopt_several_todos_in_one_file_and_on_one_line() {
         assert!(repo.has_item(id), "{id} has no item file");
     }
     assert_eq!(repo.tonka(&["lint"]).code, 0);
+}
+
+/// `.` is the folder the command runs in, not the whole repository. A run
+/// from `web/` must not read or rewrite `api/`.
+#[test]
+fn adopt_dot_in_a_subfolder_leaves_the_other_folder_alone() {
+    let repo = Repo::git_init();
+    let api = "// TODO: rewrite the api\n";
+    let web = "// TODO: rewrite the landing\n";
+    repo.write("api/code.rs", api);
+    repo.write("web/code.rs", web);
+    let api_before = read_bytes(&repo, "api/code.rs");
+
+    let dry = repo.tonka_in("web", &["adopt", "."]);
+    assert_eq!(dry.code, 0, "{}", dry.stderr);
+    assert_eq!(dry.stderr, "");
+    let items = item_lines(&dry.stdout);
+    assert_eq!(items.len(), 1, "{}", dry.stdout);
+    let (id, path, line, title) = &items[0];
+    assert!(id.starts_with("web-"), "{id}");
+    assert_eq!(path, "web/code.rs");
+    assert_eq!(*line, 1);
+    assert_eq!(title, "rewrite the landing");
+    // The dry run leaves both folders and the items directory untouched.
+    assert_eq!(read_bytes(&repo, "web/code.rs"), web.as_bytes());
+    assert_eq!(read_bytes(&repo, "api/code.rs"), api_before.as_slice());
+    assert!(!repo.path().join("TONKA").exists());
+
+    let write = repo.tonka_in("web", &["adopt", ".", "--write"]);
+    assert_eq!(write.code, 0, "{}", write.stderr);
+    assert_eq!(write.stderr, "");
+    let written = item_lines(&write.stdout);
+    assert_eq!(written.len(), 1, "{}", write.stdout);
+    let id = &written[0].0;
+    assert_eq!(
+        repo.read("web/code.rs"),
+        format!("// TODO({id}): rewrite the landing\n")
+    );
+
+    // Exactly one item, in the repository's items directory, and the other
+    // folder keeps its bytes and its plain TODO.
+    assert_eq!(repo.item_ids(), [id.as_str()]);
+    assert_eq!(repo.read_item(id), format!("{id}  rewrite the landing\n"));
+    assert_eq!(read_bytes(&repo, "api/code.rs"), api_before.as_slice());
+    assert_eq!(repo.read("api/code.rs"), api);
+    assert_eq!(repo.tonka(&["lint"]).code, 0);
+}
+
+/// Targets resolve from the folder the command runs in; the default stays the
+/// repository root.
+#[test]
+fn adopt_resolves_targets_from_the_current_directory() {
+    let repo = Repo::git_init();
+    repo.write("api/code.rs", "// TODO: api\n");
+    repo.write("docs/my plan.md", "// TODO: plan\n");
+    repo.write("web/code.rs", "// TODO: web\n");
+    repo.write("web/src/app.ts", "// TODO: app\n");
+
+    let adopt_from = |subdir: &str, args: &[&str]| -> Vec<String> {
+        let run = repo.tonka_in(subdir, args);
+        assert_eq!(run.code, 0, "{args:?}: {}", run.stderr);
+        assert_eq!(run.stderr, "", "{args:?}");
+        item_paths(&json_doc(&run.stdout))
+    };
+    let all = [
+        "api/code.rs",
+        "docs/my plan.md",
+        "web/code.rs",
+        "web/src/app.ts",
+    ];
+
+    // No target: the whole repository, wherever the command runs.
+    assert_eq!(adopt_from("", &["adopt", "--json"]), all);
+    assert_eq!(adopt_from("", &["adopt", ".", "--json"]), all);
+    assert_eq!(adopt_from("web", &["adopt", "--json"]), all);
+
+    // `.` and `./` are the current folder, at any depth.
+    assert_eq!(
+        adopt_from("web", &["adopt", ".", "--json"]),
+        ["web/code.rs", "web/src/app.ts"]
+    );
+    assert_eq!(
+        adopt_from("web", &["adopt", "./", "--json"]),
+        ["web/code.rs", "web/src/app.ts"]
+    );
+    assert_eq!(
+        adopt_from("web/src", &["adopt", ".", "--json"]),
+        ["web/src/app.ts"]
+    );
+
+    // A relative path is relative to the current folder, spaces included.
+    assert_eq!(
+        adopt_from("web", &["adopt", "src", "--json"]),
+        ["web/src/app.ts"]
+    );
+    assert_eq!(
+        adopt_from("web", &["adopt", "../docs/my plan.md", "--json"]),
+        ["docs/my plan.md"]
+    );
+
+    // An absolute path still works from a subfolder.
+    let absolute = repo.path().join("api");
+    let absolute = absolute.to_str().unwrap();
+    assert_eq!(
+        adopt_from("web", &["adopt", absolute, "--json"]),
+        ["api/code.rs"]
+    );
+
+    // A missing target names the path relative to the root, and a target that
+    // escapes the repository is refused.
+    let missing = repo.tonka_in("web", &["adopt", "nope"]);
+    assert_eq!(missing.code, 2, "{}", missing.stderr);
+    assert_eq!(missing.stderr, "tonka: path \"web/nope\" does not exist\n");
+    let escape = repo.tonka_in("web", &["adopt", "../../..", "--json"]);
+    assert_eq!(escape.code, 2, "{}", escape.stderr);
+    let doc = json_doc(&escape.stdout);
+    assert_eq!(doc["error"]["code"], "invalid_input", "{doc}");
+    assert_eq!(
+        doc["error"]["message"], "path is outside the repository",
+        "{doc}"
+    );
+
+    // Nothing was written by any of the above.
+    assert!(repo.item_ids().is_empty());
+    assert!(!repo.path().join("TONKA").exists());
 }

@@ -5,7 +5,7 @@ mod output;
 
 use std::env;
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
@@ -120,7 +120,8 @@ enum Command {
     },
     /// Give plain TODOs an ID. Dry run unless --write is passed.
     Adopt {
-        /// File or directory to adopt. Defaults to the repository root.
+        /// File or directory to adopt, resolved from the current directory.
+        /// Defaults to the repository root.
         path: Option<String>,
         /// Area prefix for every new item. Defaults to the path area.
         #[arg(long)]
@@ -391,7 +392,7 @@ fn run(cli: Cli) -> Result<ExitCode, Error> {
         }
         Command::Adopt { path, area, write } => {
             let path = match path {
-                Some(text) => parse_adopt_path(&text, workspace.root())?,
+                Some(text) => parse_adopt_path(&text, workspace.root(), &cwd)?,
                 None => None,
             };
             let report = adopt::run(
@@ -524,28 +525,60 @@ fn relative_to_root(candidate: &Path, root: &Path) -> Result<PathBuf, Error> {
     if !candidate.is_absolute() {
         return Ok(candidate.to_path_buf());
     }
-    let canonical_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    let canonical = std::fs::canonicalize(candidate).unwrap_or_else(|_| candidate.to_path_buf());
-    canonical
-        .strip_prefix(&canonical_root)
-        .or_else(|_| candidate.strip_prefix(root))
-        .map(Path::to_path_buf)
-        .map_err(|_| Error::Invalid("path is outside the repository".into()))
+    // Canonical paths when both sides exist, so symlinks, Windows short names
+    // and drive letter casing compare equal. A lexical pass otherwise, so a
+    // missing target still gets a "does not exist" error that names it.
+    let (root, candidate) = match (
+        std::fs::canonicalize(root),
+        std::fs::canonicalize(candidate),
+    ) {
+        (Ok(root), Ok(candidate)) => (root, candidate),
+        _ => (normalize_lexical(root), normalize_lexical(candidate)),
+    };
+    let relative = candidate
+        .strip_prefix(&root)
+        .map_err(|_| Error::Invalid("path is outside the repository".into()))?;
+    if relative
+        .components()
+        .any(|component| component == Component::ParentDir)
+    {
+        return Err(Error::Invalid("path is outside the repository".into()));
+    }
+    Ok(relative.to_path_buf())
 }
 
-/// Normalizes an adopt target. `.` and an empty path mean the whole repo.
-fn parse_adopt_path(text: &str, root: &Path) -> Result<Option<String>, Error> {
+/// Drops `.` and folds `..` without reading the filesystem, for a path that
+/// does not exist.
+fn normalize_lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// Normalizes an adopt target. A relative path resolves from the current
+/// directory, so `.` inside a subfolder means that subfolder. No target and
+/// `.` at the root both mean the whole repository.
+fn parse_adopt_path(text: &str, root: &Path, cwd: &Path) -> Result<Option<String>, Error> {
     let text = text.trim();
-    if text.is_empty() || text == "." || text == "./" {
+    if text.is_empty() {
         return Ok(None);
     }
     let normalized = text.replace('\\', "/");
-    let normalized = normalized.strip_prefix("./").unwrap_or(&normalized);
-    if normalized.split('/').any(|component| component == "..") {
-        return Err(Error::Invalid("path is outside the repository".into()));
-    }
-    let candidate = Path::new(normalized);
-    let relative = relative_to_root(candidate, root)?;
+    let candidate = Path::new(&normalized);
+    let absolute = if candidate.is_absolute() {
+        candidate.to_path_buf()
+    } else {
+        cwd.join(candidate)
+    };
+    let relative = relative_to_root(&absolute, root)?;
     let path = relative.to_string_lossy().replace('\\', "/");
     if path.is_empty() || path == "." {
         return Ok(None);

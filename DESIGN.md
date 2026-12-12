@@ -124,6 +124,8 @@ auth-7f3k  Passkey login  (done)  a1b2c3d validate webauthn challenge
 
 It stores nothing and keeps working long after the TODOs are gone.
 
+A line without a commit is part of the same answer: an untracked or just-created file has no blame entry and still has anchors, so `--explain` reports them with `commit: null`. Paths are handed to git as literal pathspecs, because a route folder named `[id]` is not a glob; a directory still covers everything under it.
+
 ### 3. Features are planned with TODOs, not folders
 
 1. `tonka new "Passkey login"` creates an ID and a one-line file. Nothing else.

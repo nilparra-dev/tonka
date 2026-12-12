@@ -2,8 +2,11 @@
 //! `--explain` also checks the line for direct anchors.
 
 use std::collections::HashSet;
+use std::fs;
+use std::io;
 use std::path::Path;
 
+use crate::Error;
 use crate::Result;
 use crate::git::{Commit, Git};
 use crate::history::ItemsHistory;
@@ -43,8 +46,14 @@ pub struct Report {
 
 /// Follows `git blame` and the `Work:` trailer of the commit it finds. The
 /// caller supplies the open items so this doesn't read `TONKA/` twice.
-pub fn trace(git: &dyn Git, items: Option<&Items>, path: &str, line: u64) -> Result<Report> {
-    let commit = blame_commit(git, path, line)?;
+pub fn trace(
+    git: &dyn Git,
+    items: Option<&Items>,
+    root: &Path,
+    path: &str,
+    line: u64,
+) -> Result<Report> {
+    let commit = blame_commit(git, root, path, line)?;
     let found = trailer_ids(commit.as_ref())
         .map(|id| (id, Evidence::Trailer))
         .collect();
@@ -67,7 +76,7 @@ pub fn explain(
     path: &str,
     line: u64,
 ) -> Result<Report> {
-    let commit = blame_commit(git, path, line)?;
+    let commit = blame_commit(git, root, path, line)?;
     let scan = scan::scan_paths(root, &[path.to_owned()]);
     if let Some(warning) = scan.warnings.first() {
         return Err(crate::Error::invalid(format!(
@@ -104,10 +113,63 @@ pub fn explain(
     })
 }
 
-fn blame_commit(git: &dyn Git, path: &str, line: u64) -> Result<Option<Commit>> {
-    match git.blame(path, line)? {
-        Some(hash) => git.commit(&hash),
-        None => Ok(None),
+fn blame_commit(git: &dyn Git, root: &Path, path: &str, line: u64) -> Result<Option<Commit>> {
+    check_line(root, path, line)?;
+    match git.blame(path, line) {
+        Ok(Some(hash)) => git.commit(&hash),
+        Ok(None) => Ok(None),
+        // A file git has never seen has no blame, but its anchors in the
+        // working tree are still evidence. `check_line` already proved that
+        // the file and the line exist.
+        Err(err) => {
+            if git.path_has_history(path)? {
+                Err(err)
+            } else {
+                Ok(None)
+            }
+        }
+    }
+}
+
+/// Rejects a path that is missing and a line outside the file, before git
+/// answers with its own wording.
+fn check_line(root: &Path, path: &str, line: u64) -> Result<()> {
+    let absolute = root.join(path);
+    let bytes = match fs::read(&absolute) {
+        Ok(bytes) => bytes,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            return Err(Error::invalid(format!("no such file: {path}")));
+        }
+        Err(err) => return Err(Error::io(&absolute, err)),
+    };
+    let lines = line_count(&bytes);
+    if line == 0 || line > lines {
+        return Err(Error::invalid(format!(
+            "{path} has {lines} {}, there is no line {line}",
+            if lines == 1 { "line" } else { "lines" }
+        )));
+    }
+    Ok(())
+}
+
+/// The number of lines in `bytes`. UTF-8 and UTF-16 both encode a line break
+/// with one `0x0A` byte (U+000A is `0A`, `0A 00` or `00 0A`), so this counts
+/// UTF-16 files the scanner reads without decoding them first.
+fn line_count(bytes: &[u8]) -> u64 {
+    if bytes.is_empty() {
+        return 0;
+    }
+    let breaks = bytes.iter().filter(|byte| **byte == b'\n').count() as u64;
+    let tail = match bytes.iter().rposition(|byte| *byte == b'\n') {
+        Some(index) => &bytes[index + 1..],
+        None => bytes,
+    };
+    // A final line break leaves nothing after it, or the high byte of a
+    // two-byte UTF-16 unit.
+    if tail.is_empty() || tail == [0] {
+        breaks
+    } else {
+        breaks + 1
     }
 }
 
@@ -178,6 +240,17 @@ mod tests {
         Items::from_parts(Header::Current, items, Vec::new())
     }
 
+    /// A working tree with enough lines for the queried line to exist.
+    fn tree(lines: u64) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let body: String = (1..=lines).map(|n| format!("line {n}\n")).collect();
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
+        std::fs::write(dir.path().join("src/a.ts"), &body).unwrap();
+        std::fs::write(dir.path().join("src/b.ts"), &body).unwrap();
+        std::fs::write(dir.path().join("src/c.ts"), &body).unwrap();
+        dir
+    }
+
     fn commit(hash: &str, work: &[&str]) -> Commit {
         Commit {
             hash: hash.into(),
@@ -197,7 +270,8 @@ mod tests {
             ..FakeGit::default()
         };
         let items = items(&["auth-7f3k  Passkey login"]);
-        let report = trace(&git, Some(&items), "src/a.ts", 4).unwrap();
+        let dir = tree(4);
+        let report = trace(&git, Some(&items), dir.path(), "src/a.ts", 4).unwrap();
         assert_eq!(report.commit.as_ref().unwrap().hash, "c1");
         assert_eq!(report.items.len(), 1);
         assert_eq!(report.items[0].status, Status::Open);
@@ -224,7 +298,8 @@ mod tests {
             ..FakeGit::default()
         };
         let items = items(&[]);
-        let report = trace(&git, Some(&items), "src/b.ts", 2).unwrap();
+        let dir = tree(2);
+        let report = trace(&git, Some(&items), dir.path(), "src/b.ts", 2).unwrap();
         assert_eq!(report.items[0].status, Status::Done);
         assert_eq!(report.items[0].item.as_ref().unwrap().title, "PDF invoices");
     }
@@ -253,7 +328,8 @@ mod tests {
                 .collect(),
             ..FakeGit::default()
         };
-        let report = trace(&git, Some(&items(&[])), "src/c.ts", 1).unwrap();
+        let dir = tree(1);
+        let report = trace(&git, Some(&items(&[])), dir.path(), "src/c.ts", 1).unwrap();
         assert_eq!(report.items.len(), 2);
         assert_eq!(report.items[0].status, Status::Done);
         assert_eq!(report.items[1].status, Status::Done);
@@ -274,7 +350,8 @@ mod tests {
                 .collect(),
             ..FakeGit::default()
         };
-        let report = trace(&git, None, "src/a.ts", 1).unwrap();
+        let dir = tree(1);
+        let report = trace(&git, None, dir.path(), "src/a.ts", 1).unwrap();
         assert!(report.items.is_empty());
         assert!(report.commit.is_some());
     }
@@ -282,8 +359,40 @@ mod tests {
     #[test]
     fn reports_an_uncommitted_line() {
         let git = FakeGit::default();
-        let report = trace(&git, None, "src/a.ts", 1).unwrap();
+        let dir = tree(1);
+        let report = trace(&git, None, dir.path(), "src/a.ts", 1).unwrap();
         assert!(report.commit.is_none());
         assert!(report.items.is_empty());
+    }
+
+    #[test]
+    fn a_missing_file_is_an_error() {
+        let dir = tree(1);
+        let err = trace(&FakeGit::default(), None, dir.path(), "src/nope.ts", 1).unwrap_err();
+        assert_eq!(err.to_string(), "no such file: src/nope.ts");
+    }
+
+    #[test]
+    fn a_line_outside_the_file_is_an_error() {
+        let dir = tree(2);
+        let err = trace(&FakeGit::default(), None, dir.path(), "src/a.ts", 3).unwrap_err();
+        assert_eq!(err.to_string(), "src/a.ts has 2 lines, there is no line 3");
+        assert!(
+            trace(&FakeGit::default(), None, dir.path(), "src/a.ts", 2).is_ok(),
+            "the last line is valid"
+        );
+    }
+
+    #[test]
+    fn line_count_reads_utf16_without_decoding_it() {
+        let mut bytes = vec![0xff, 0xfe];
+        for unit in "one\r\ntwo\r\n".encode_utf16() {
+            bytes.extend_from_slice(&unit.to_le_bytes());
+        }
+        assert_eq!(line_count(&bytes), 2);
+        assert_eq!(line_count(b""), 0);
+        assert_eq!(line_count(b"one"), 1);
+        assert_eq!(line_count(b"one\n"), 1);
+        assert_eq!(line_count(b"one\ntwo"), 2);
     }
 }

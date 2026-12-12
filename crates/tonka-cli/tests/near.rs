@@ -465,3 +465,33 @@ fn near_rejects_bad_targets() {
         assert_eq!(doc["error"]["message"], message, "{args:?}");
     }
 }
+
+/// A folder named `[id]` is a real route folder, not a character class.
+#[test]
+fn brackets_in_a_path_are_not_a_git_glob() {
+    let repo = Repo::git_init();
+    repo.write_items_text(ITEMS);
+    repo.write("app/[id]/page.tsx", "// TODO(auth-7f3k): bracket route\n");
+    repo.commit("bracket route\n\nWork: auth-7f3k");
+    repo.write("app/i/page.tsx", "// TODO(bill-2m9q): plain route\n");
+    repo.commit("plain route\n\nWork: bill-2m9q");
+
+    let doc = json_doc(&repo.tonka(&["near", "app/[id]/page.tsx", "--json"]).stdout);
+    let ids: Vec<&str> = doc["matches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["auth-7f3k"], "{doc}");
+
+    // The directory still covers everything under it.
+    let doc = json_doc(&repo.tonka(&["near", "app", "--json"]).stdout);
+    let ids: Vec<&str> = doc["matches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["auth-7f3k", "bill-2m9q"], "{doc}");
+}

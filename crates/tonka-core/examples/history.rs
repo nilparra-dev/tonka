@@ -100,7 +100,7 @@ fn main() -> ExitCode {
         }
     });
     measure("why", runs, || {
-        let trace = why::trace(&git, Some(&items), SOURCE, 1).unwrap();
+        let trace = why::trace(&git, Some(&items), root, SOURCE, 1).unwrap();
         assert_eq!(trace.commit.unwrap().subject, "add pay-0000");
         assert_eq!(trace.items[0].id, oldest);
         assert_eq!(trace.items[0].status, Status::Done);

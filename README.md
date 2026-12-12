@@ -68,6 +68,8 @@ auth-7f3k  Passkey login  (done)  4a1b2c3 Validate WebAuthn challenge
 
 Run `tonka why src/auth/webauthn.ts:42 --explain` to see why each item appears. `anchor` means the line names the item directly. `commit-only` means only the commit's `Work:` trailer names it. `anchor+trailer` means both do.
 
+A line with no commit is not an error: an untracked or brand-new file reports `uncommitted`, and `--explain` still shows the anchors on it. A file that does not exist, a binary file and a line past the end are reported before git gets a say.
+
 The `commit-msg` hook adds the trailer from a branch named `<id>-topic`:
 
 ```text
@@ -135,6 +137,8 @@ The ID defaults to the item ID at the start of the current branch name (`<id>-to
 ### Near a path
 
 `tonka near <path[:line]>` answers which tracked work is related to a file, a directory or a line. It ranks the exact line first, then other anchors in the file, then commits that touched the path. Each match lists the reasons it appeared.
+
+The path is used as written. A folder such as `app/[id]` is a real folder, not a git glob, and a directory still covers every file under it.
 
 ```text
 $ tonka near src/auth/webauthn.ts:1

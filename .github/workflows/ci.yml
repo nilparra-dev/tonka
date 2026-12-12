@@ -1,4 +1,5 @@
 name: ci
+# TODO(test-mwq8): Check the MSRV, web build and packaged binaries.
 
 on:
   push:

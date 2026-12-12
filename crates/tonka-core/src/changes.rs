@@ -226,6 +226,7 @@ fn old_hunk_start(rest: &str) -> Option<u64> {
 /// untracked files, which count as changed in full.
 #[derive(Clone, Debug, Default)]
 pub struct ChangedLines {
+    // TODO(test-mwq8): Exercise generated items, diffs and history records.
     /// Inclusive ranges of new-file line numbers.
     ranges: HashMap<String, Vec<(u64, u64)>>,
     whole_files: HashSet<String>,

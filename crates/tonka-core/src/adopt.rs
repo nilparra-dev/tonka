@@ -10,12 +10,11 @@ use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
-use ignore::WalkBuilder;
-
 use crate::git::Git;
 use crate::history::ItemsHistory;
 use crate::id::{self, Id};
 use crate::items::{FILE_NAME, Item};
+use crate::scan::{relative_path, walker};
 use crate::workspace::Workspace;
 use crate::{Error, Result, atomic, comment};
 
@@ -293,27 +292,8 @@ fn fallback_area(root: &Path) -> String {
 /// Every file the scanner would read under the target, relative to the root,
 /// sorted. A file target keeps its ancestors so ignore rules still apply.
 fn walk_files(root: &Path, target: Option<&str>) -> (Vec<String>, Vec<String>) {
-    let target_path = target.map(|path| root.join(path));
-    let target_is_dir = target_path.as_deref().is_some_and(Path::is_dir);
-    let mut builder = WalkBuilder::new(root);
-    builder
-        .hidden(false)
-        .require_git(false)
-        .filter_entry(move |entry| {
-            let name = entry.file_name();
-            if name == ".git" || name == FILE_NAME {
-                return false;
-            }
-            let Some(target) = &target_path else {
-                return true;
-            };
-            let path = entry.path();
-            if target_is_dir {
-                path.starts_with(target) || target.starts_with(path)
-            } else {
-                target.starts_with(path)
-            }
-        });
+    let targets = target.map(|path| HashSet::from([root.join(path)]));
+    let builder = walker(root, targets, true);
 
     let mut files = Vec::new();
     let mut warnings = Vec::new();
@@ -329,15 +309,6 @@ fn walk_files(root: &Path, target: Option<&str>) -> (Vec<String>, Vec<String>) {
     }
     files.sort();
     (files, warnings)
-}
-
-fn relative_path(root: &Path, path: &Path) -> String {
-    let relative = path.strip_prefix(root).unwrap_or(path);
-    relative
-        .components()
-        .map(|component| component.as_os_str().to_string_lossy())
-        .collect::<Vec<_>>()
-        .join("/")
 }
 
 /// One file's bytes, decoded exactly once.

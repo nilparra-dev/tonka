@@ -9,6 +9,7 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+use crate::id::Id;
 use crate::{Error, Result};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -18,6 +19,14 @@ pub struct Commit {
     pub subject: String,
     /// Values of every `Work:` trailer, in order.
     pub work: Vec<String>,
+}
+
+impl Commit {
+    /// Valid IDs in trailer order, including repeats. Lint reads the raw
+    /// values so it can also report malformed trailers.
+    pub(crate) fn work_ids(&self) -> impl Iterator<Item = Id> {
+        self.work.iter().filter_map(|value| Id::parse(value))
+    }
 }
 
 /// A commit with final `Work-Closed` trailers, used when a whole item
@@ -603,42 +612,38 @@ impl Git for ShellGit {
     }
 }
 
+/// Both log formats start with the same three fields. Only CLOSED_FORMAT
+/// asks Git for a fourth field containing the `Work-Closed` trailers.
+fn log_records(out: &str) -> impl Iterator<Item = (Commit, &str)> {
+    out.split('\x1e').filter_map(|record| {
+        let mut fields = record.trim_end_matches(['\n', '\r']).split('\x1f');
+        let hash = fields.next()?.trim();
+        if hash.is_empty() {
+            return None;
+        }
+        let commit = Commit {
+            hash: hash.to_owned(),
+            subject: fields.next().unwrap_or("").to_owned(),
+            work: split_values(fields.next().unwrap_or("")),
+        };
+        Some((commit, fields.next().unwrap_or("")))
+    })
+}
+
 fn parse_log(out: &str) -> Vec<Commit> {
-    out.split('\x1e')
-        .filter_map(|record| {
-            let mut fields = record.trim_end_matches(['\n', '\r']).split('\x1f');
-            let hash = fields.next()?.trim();
-            if hash.is_empty() {
-                return None;
-            }
-            let subject = fields.next().unwrap_or("").to_owned();
-            let work = split_values(fields.next().unwrap_or(""));
-            Some(Commit {
-                hash: hash.to_owned(),
-                subject,
-                work,
-            })
-        })
-        .collect()
+    log_records(out).map(|(commit, _)| commit).collect()
 }
 
 fn parse_closed_log(out: &str) -> Vec<ClosedCommit> {
-    out.split('\x1e')
-        .filter_map(|record| {
-            let mut fields = record.trim_end_matches(['\n', '\r']).split('\x1f');
-            let hash = fields.next()?.trim();
-            if hash.is_empty() {
-                return None;
-            }
-            let subject = fields.next().unwrap_or("").to_owned();
-            let work = split_values(fields.next().unwrap_or(""));
-            let closed = split_values(fields.next().unwrap_or(""));
+    log_records(out)
+        .filter_map(|(commit, trailers)| {
+            let closed = split_values(trailers);
             // --grep also selects commits that mention the trailer in prose.
             // Their formatted trailer field is empty, so drop them here.
-            (!closed.is_empty()).then(|| ClosedCommit {
-                hash: hash.to_owned(),
-                subject,
-                work,
+            (!closed.is_empty()).then_some(ClosedCommit {
+                hash: commit.hash,
+                subject: commit.subject,
+                work: commit.work,
                 closed,
             })
         })
@@ -705,7 +710,10 @@ fn flush_change(current: &mut Option<FileChange>, changes: &mut Vec<FileChange>)
 }
 
 /// The `b/` path from a `diff --git a/... b/...` line.
-fn diff_path(rest: &str) -> Option<String> {
+pub(crate) fn diff_path(rest: &str) -> Option<String> {
+    if let Some((_, path)) = rest.rsplit_once(" b/") {
+        return Some(path.trim_matches('"').to_owned());
+    }
     let path = rest.split_whitespace().nth(1)?;
     Some(
         path.strip_prefix("b/")

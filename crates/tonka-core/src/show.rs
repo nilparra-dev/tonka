@@ -3,7 +3,7 @@
 
 use crate::Result;
 use crate::git::{Commit, Git};
-use crate::history::{ClosedItem, ItemsHistory};
+use crate::history::{ClosedItem, States};
 use crate::id::Id;
 use crate::items::{Item, Items};
 use crate::scan::Anchor;
@@ -29,17 +29,6 @@ impl Status {
             Status::Unknown => "unknown",
         }
     }
-}
-
-pub(crate) fn local_item(items: Option<&Items>, id: &Id) -> Option<(Status, Item)> {
-    let items = items?;
-    if let Some(item) = items.get(id) {
-        return Some((Status::Open, item.clone()));
-    }
-    items
-        .pending
-        .get(id)
-        .map(|item| (Status::Pending, item.clone()))
 }
 
 #[derive(Clone, Debug)]
@@ -72,13 +61,9 @@ pub fn build(
         .filter(|c| c.work.iter().any(|w| w == id.as_str()))
         .collect();
 
-    let (status, item, closed) = match local_item(items, id) {
-        Some((status, item)) => (status, Some(item), None),
-        None => match ItemsHistory::read_item(git, id)?.closed_item(id) {
-            Some(closed) => (Status::Done, Some(closed.item.clone()), Some(closed)),
-            None => (Status::Unknown, None, None),
-        },
-    };
+    let states = States::query(git, items, [id])?;
+    let (status, item) = states.resolve(id);
+    let closed = states.into_closed().find(|closed| &closed.item.id == id);
 
     if status == Status::Unknown && anchors.is_empty() && commits.is_empty() {
         return Ok(None);

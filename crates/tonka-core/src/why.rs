@@ -9,7 +9,7 @@ use std::path::Path;
 use crate::Error;
 use crate::Result;
 use crate::git::{Commit, Git};
-use crate::history::ItemsHistory;
+use crate::history::States;
 use crate::id::Id;
 use crate::items::{Item, Items};
 use crate::scan;
@@ -174,43 +174,19 @@ fn line_count(bytes: &[u8]) -> u64 {
 }
 
 fn trailer_ids(commit: Option<&Commit>) -> impl Iterator<Item = Id> {
-    commit
-        .into_iter()
-        .flat_map(|commit| &commit.work)
-        .filter_map(|value| Id::parse(value))
+    commit.into_iter().flat_map(Commit::work_ids)
 }
 
 /// Resolves the status and item of each ID, in order. Open items need no
 /// history. One missing ID reads only its own path; several read `TONKA/` once
 /// rather than running git for each one.
 fn resolve(git: &dyn Git, items: Option<&Items>, found: Vec<(Id, Evidence)>) -> Result<Vec<Trace>> {
-    let missing: Vec<&Id> = found
-        .iter()
-        .map(|(id, _)| id)
-        .filter(|id| {
-            !items.is_some_and(|items| items.contains(id) || items.pending.contains_key(*id))
-        })
-        .take(2)
-        .collect();
-    let history = match missing.as_slice() {
-        [] => None,
-        [id] => Some(ItemsHistory::read_item(git, id)?),
-        _ => Some(ItemsHistory::read(git, None)?),
-    };
+    let states = States::query(git, items, found.iter().map(|(id, _)| id))?;
 
     Ok(found
         .into_iter()
         .map(|(id, evidence)| {
-            let (status, item) = match crate::show::local_item(items, &id) {
-                Some((status, item)) => (status, Some(item)),
-                None => match history
-                    .as_ref()
-                    .and_then(|history| history.closed_item(&id))
-                {
-                    Some(closed) => (Status::Done, Some(closed.item)),
-                    None => (Status::Unknown, None),
-                },
-            };
+            let (status, item) = states.resolve(&id);
             Trace {
                 id,
                 status,
@@ -274,6 +250,8 @@ mod tests {
         let items = items(&["auth-7f3k  Passkey login"]);
         let dir = tree(4);
         let report = trace(&git, Some(&items), dir.path(), "src/a.ts", 4).unwrap();
+        assert!(git.history_queries.borrow().is_empty());
+        assert!(git.closed_queries.borrow().is_empty());
         assert_eq!(report.commit.as_ref().unwrap().hash, "c1");
         assert_eq!(report.items.len(), 1);
         assert_eq!(report.items[0].status, Status::Open);
@@ -307,6 +285,31 @@ mod tests {
     }
 
     #[test]
+    fn repeated_trailers_keep_both_traces_but_read_one_path() {
+        let git = FakeGit {
+            commits: vec![commit("c1", &["bill-2m9q", "auth-7f3k", "bill-2m9q"])],
+            blame: [(("src/a.ts".into(), 1), "c1".into())].into(),
+            ..FakeGit::default()
+        };
+        let dir = tree(1);
+        let items = items(&["auth-7f3k  Login"]);
+        let report = trace(&git, Some(&items), dir.path(), "src/a.ts", 1).unwrap();
+        assert_eq!(
+            report
+                .items
+                .iter()
+                .map(|trace| trace.id.as_str())
+                .collect::<Vec<_>>(),
+            ["bill-2m9q", "auth-7f3k", "bill-2m9q"]
+        );
+        assert_eq!(git.history_queries.borrow().as_slice(), ["TONKA/bill-2m9q"]);
+        assert_eq!(
+            git.closed_queries.borrow().as_slice(),
+            [Some("bill-2m9q".to_owned())]
+        );
+    }
+
+    #[test]
     fn resolves_several_closed_items_from_one_history() {
         let git = FakeGit {
             commits: vec![commit("c1", &["bill-2m9q", "auth-7f3k"])],
@@ -332,6 +335,8 @@ mod tests {
         };
         let dir = tree(1);
         let report = trace(&git, Some(&items(&[])), dir.path(), "src/c.ts", 1).unwrap();
+        assert_eq!(git.history_queries.borrow().as_slice(), ["TONKA"]);
+        assert_eq!(git.closed_queries.borrow().as_slice(), [None]);
         assert_eq!(report.items.len(), 2);
         assert_eq!(report.items[0].status, Status::Done);
         assert_eq!(report.items[1].status, Status::Done);

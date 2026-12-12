@@ -61,6 +61,8 @@ $ git commit -m "Validate WebAuthn challenge" -m "Work: auth-7f3k"
 
 ### Why was this line written?
 
+`why` and `near` take paths relative to the repository root, even from a subfolder. You can paste a path from `show` into either command. `why` needs an existing file and a line number. `near` can also find commits for a deleted file. An explicit `adopt` path starts at the current directory instead.
+
 `tonka why` shows the items linked to the commit that last changed a line. If that commit covered several tasks, the links alone cannot tell you which one motivated the line.
 
 ```text

@@ -267,8 +267,7 @@ fn known_for_changed(
     known.extend(changed.old_item_ids().cloned());
     let needs_history = commits
         .iter()
-        .flat_map(|commit| &commit.work)
-        .filter_map(|value| Id::parse(value))
+        .flat_map(Commit::work_ids)
         .any(|id| !known.contains(&id));
     if needs_history {
         // One history read for the whole range, including squashed items and

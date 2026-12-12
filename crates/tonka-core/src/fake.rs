@@ -11,6 +11,7 @@ use crate::git::{ClosedCommit, Commit, FileChange, Git};
 pub struct FakeGit {
     pub commits: Vec<Commit>,
     pub items_history: Vec<FileChange>,
+    pub history_queries: RefCell<Vec<String>>,
     /// Commits with `Work`/`Work-Closed` trailers, newest first.
     pub closed_commits: Vec<ClosedCommit>,
     /// The `id` passed to each `closed_trailers` call.
@@ -44,6 +45,7 @@ impl Git for FakeGit {
     }
 
     fn file_history(&self, path: &str, max_count: Option<usize>) -> Result<Vec<FileChange>> {
+        self.history_queries.borrow_mut().push(path.to_owned());
         let n = max_count.unwrap_or(usize::MAX);
         let prefix = format!("{path}/");
         Ok(self

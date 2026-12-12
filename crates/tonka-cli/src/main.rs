@@ -2,10 +2,11 @@
 //! here. Everything else is in `tonka-core`.
 
 mod output;
+mod paths;
 
 use std::env;
 use std::io::{self, Write};
-use std::path::{Component, Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
@@ -351,7 +352,7 @@ fn run(cli: Cli) -> Result<ExitCode, Error> {
             emit(&output::show(&report, limit, json))
         }
         Command::Why { location, explain } => {
-            let (path, line) = parse_location(&location, workspace.root())?;
+            let (path, line) = paths::location(&location, workspace.root())?;
             let items = workspace.query_items(&git)?;
             let report = if explain {
                 why::explain(&git, items.as_ref(), workspace.root(), &path, line)?
@@ -407,7 +408,7 @@ fn run(cli: Cli) -> Result<ExitCode, Error> {
             emit(&output::resume(&report, limit, json))
         }
         Command::Near { target, limit } => {
-            let (path, line) = parse_near_target(&target, workspace.root())?;
+            let (path, line) = paths::near_target(&target, workspace.root())?;
             let report = near::build(&workspace, &git, &path, line)?;
             warn(&report.warnings);
             emit(&output::near(&report, limit, json))
@@ -420,7 +421,7 @@ fn run(cli: Cli) -> Result<ExitCode, Error> {
             verbose,
         } => {
             let path = match path {
-                Some(text) => parse_adopt_path(&text, workspace.root(), &cwd)?,
+                Some(text) => paths::adopt_target(&text, workspace.root(), &cwd)?,
                 None => None,
             };
             let report = adopt::run(
@@ -563,155 +564,6 @@ fn parse_id(text: &str) -> Result<Id, Error> {
     Id::parse(text).ok_or_else(|| Error::Invalid(format!("invalid id {text:?}")))
 }
 
-/// Resolves an absolute path inside the repository, following symlinks so a
-/// temp directory such as macOS `/var` matches git's `/private/var`.
-fn relative_to_root(candidate: &Path, root: &Path) -> Result<PathBuf, Error> {
-    // TODO(core-twmd): Share path handling and document each command's base.
-    if !candidate.is_absolute() {
-        return Ok(candidate.to_path_buf());
-    }
-    // Each side resolves on its own: a missing target must not downgrade the
-    // root to its unresolved spelling, or Windows short names stop matching.
-    let (root, candidate) = (resolve_path(root), resolve_path(candidate));
-    let relative = candidate
-        .strip_prefix(&root)
-        .map_err(|_| Error::Invalid("path is outside the repository".into()))?;
-    if relative
-        .components()
-        .any(|component| component == Component::ParentDir)
-    {
-        return Err(Error::Invalid("path is outside the repository".into()));
-    }
-    Ok(relative.to_path_buf())
-}
-
-/// Drops `.` and folds `..` without reading the filesystem.
-fn normalize_lexical(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other.as_os_str()),
-        }
-    }
-    out
-}
-
-/// The canonical spelling of a path, following symlinks. A path that does not
-/// exist yet resolves through its deepest existing ancestor, so a missing file
-/// still compares equal through symlinks and Windows short names.
-fn resolve_path(path: &Path) -> PathBuf {
-    let folded = normalize_lexical(path);
-    let mut prefix = folded.as_path();
-    let mut missing: Vec<&std::ffi::OsStr> = Vec::new();
-    loop {
-        if let Ok(canonical) = std::fs::canonicalize(prefix) {
-            let mut out = canonical;
-            for part in missing.iter().rev() {
-                out.push(part);
-            }
-            return out;
-        }
-        match (prefix.file_name(), prefix.parent()) {
-            (Some(name), Some(parent)) => {
-                missing.push(name);
-                prefix = parent;
-            }
-            _ => return folded,
-        }
-    }
-}
-
-/// Normalizes an adopt target. A relative path resolves from the current
-/// directory, so `.` inside a subfolder means that subfolder. No target and
-/// `.` at the root both mean the whole repository.
-fn parse_adopt_path(text: &str, root: &Path, cwd: &Path) -> Result<Option<String>, Error> {
-    let text = text.trim();
-    if text.is_empty() {
-        return Ok(None);
-    }
-    let normalized = text.replace('\\', "/");
-    let candidate = Path::new(&normalized);
-    let absolute = if candidate.is_absolute() {
-        candidate.to_path_buf()
-    } else {
-        cwd.join(candidate)
-    };
-    let relative = relative_to_root(&absolute, root)?;
-    let path = relative.to_string_lossy().replace('\\', "/");
-    if path.is_empty() || path == "." {
-        return Ok(None);
-    }
-    if !root.join(&path).exists() {
-        return Err(Error::Invalid(format!("path {path:?} does not exist")));
-    }
-    Ok(Some(path))
-}
-
-/// Splits an optional `:line` suffix and normalizes a path inside the repo.
-fn parse_near_target(text: &str, root: &Path) -> Result<(String, Option<u64>), Error> {
-    if text.trim().is_empty() {
-        return Err(Error::Invalid(
-            "expected a path, optionally followed by :line".into(),
-        ));
-    }
-    let (path, line) = match text.rsplit_once(':') {
-        Some((path, suffix))
-            if !path.is_empty()
-                && !suffix.is_empty()
-                && suffix.chars().all(|c| c.is_ascii_digit()) =>
-        {
-            let line: u64 = suffix
-                .parse()
-                .map_err(|_| Error::Invalid(format!("invalid line number {suffix:?}")))?;
-            if line == 0 {
-                return Err(Error::Invalid("line numbers start at 1".into()));
-            }
-            (path, Some(line))
-        }
-        _ => (text, None),
-    };
-    let normalized = path.replace('\\', "/");
-    let normalized = normalized.strip_prefix("./").unwrap_or(&normalized);
-    if normalized.split('/').any(|component| component == "..") {
-        return Err(Error::Invalid("path is outside the repository".into()));
-    }
-    let candidate = Path::new(normalized);
-    let relative = relative_to_root(candidate, root)?;
-    let path = relative.to_string_lossy().replace('\\', "/");
-    if path.is_empty() || path == "." {
-        return Err(Error::Invalid(
-            "expected a path, optionally followed by :line".into(),
-        ));
-    }
-    Ok((path, line))
-}
-
-/// Splits `file:line` and returns a path relative to `root` when possible.
-fn parse_location(text: &str, root: &Path) -> Result<(String, u64), Error> {
-    let (path, line) = text
-        .rsplit_once(':')
-        .ok_or_else(|| Error::Invalid(format!("expected file:line, got {text:?}")))?;
-    let line: u64 = line
-        .parse()
-        .map_err(|_| Error::Invalid(format!("invalid line number {line:?}")))?;
-    if line == 0 {
-        return Err(Error::Invalid("line numbers start at 1".into()));
-    }
-    let path = path.replace('\\', "/");
-    let path = path.strip_prefix("./").unwrap_or(&path);
-    let path = Path::new(path);
-    let relative = if path.is_absolute() {
-        path.strip_prefix(root).unwrap_or(path)
-    } else {
-        path
-    };
-    Ok((relative.to_string_lossy().replace('\\', "/"), line))
-}
-
 /// Writes data to stdout. A closed pipe (`tonka lint | head`) is not an error.
 fn emit(text: &str) -> ExitCode {
     write_output(io::stdout().lock(), text)
@@ -756,67 +608,6 @@ mod tests {
         assert_eq!(
             write_output(Sink(io::ErrorKind::BrokenPipe), "ok"),
             ExitCode::SUCCESS
-        );
-    }
-
-    /// A missing file still resolves through the real folder it belongs to,
-    /// so a Windows short name on the root side does not break the match.
-    #[test]
-    fn a_missing_target_resolves_through_its_existing_ancestor() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(dir.path().join("web")).unwrap();
-        let canonical = std::fs::canonicalize(dir.path()).unwrap();
-
-        let missing = dir
-            .path()
-            .join("web")
-            .join("..")
-            .join("nope")
-            .join("file.ts");
-        assert_eq!(
-            resolve_path(&missing),
-            canonical.join("nope").join("file.ts")
-        );
-    }
-
-    /// `.` is the current folder, `..` may stay inside and the root still
-    /// means the whole repository.
-    #[test]
-    fn adopt_targets_resolve_from_the_current_directory() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        std::fs::create_dir_all(root.join("api")).unwrap();
-        std::fs::create_dir_all(root.join("web/src")).unwrap();
-        std::fs::write(root.join("api/code.rs"), "").unwrap();
-        std::fs::write(root.join("web/src/app.ts"), "").unwrap();
-        let web = root.join("web");
-
-        let target = |text: &str, cwd: &Path| parse_adopt_path(text, root, cwd).unwrap();
-
-        assert_eq!(target(".", root), None);
-        assert_eq!(target("./", root), None);
-        assert_eq!(target("", root), None);
-        assert_eq!(target(".", &web).as_deref(), Some("web"));
-        assert_eq!(target("./", &web).as_deref(), Some("web"));
-        assert_eq!(target("src", &web).as_deref(), Some("web/src"));
-        assert_eq!(target("../api", &web).as_deref(), Some("api"));
-        assert_eq!(target("api/../web", root).as_deref(), Some("web"));
-
-        let absolute = root.join("api");
-        let absolute = absolute.to_str().unwrap();
-        assert_eq!(target(absolute, &web).as_deref(), Some("api"));
-
-        assert_eq!(
-            parse_adopt_path("nope", root, &web)
-                .unwrap_err()
-                .to_string(),
-            "path \"web/nope\" does not exist"
-        );
-        assert_eq!(
-            parse_adopt_path("../../..", root, &web)
-                .unwrap_err()
-                .to_string(),
-            "path is outside the repository"
         );
     }
 }

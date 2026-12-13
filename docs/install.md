@@ -4,7 +4,13 @@ Install Git for history lookups. Choose a [prebuilt archive](#prebuilt-candidate
 
 ## From source
 
-With Git and Rust 1.88 or newer:
+Use Rust 1.88 or newer to install from [crates.io](https://crates.io/crates/tonka/0.1.0-rc.1). Cargo needs an explicit version for a release candidate.
+
+```sh
+cargo install --locked tonka --version 0.1.0-rc.1
+```
+
+To build the same version from its Git tag:
 
 ```sh
 cargo install --locked --git https://github.com/nilparra-dev/tonka --tag v0.1.0-rc.1

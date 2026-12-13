@@ -25,7 +25,10 @@ fi
 
 archive="tonka-$version-$target.tar.gz"
 mkdir -p target/dist
-tar -czf "target/dist/$archive" LICENSE skills/tonka/SKILL.md -C "$build" "$binary"
+python=python3
+if [[ "${OS:-}" == Windows_NT ]]; then python=python; fi
+"$python" scripts/notices.py "$target" "$build/THIRD-PARTY-NOTICES.txt"
+tar -czf "target/dist/$archive" LICENSE skills/tonka/SKILL.md -C "$build" "$binary" THIRD-PARTY-NOTICES.txt
 cd target/dist
 if command -v sha256sum >/dev/null; then
   sha256sum "$archive" > "$archive.sha256"

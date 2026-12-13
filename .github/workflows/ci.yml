@@ -52,7 +52,10 @@ jobs:
         run: cargo run --locked --quiet -p tonka -- lint --changed --base "$BASE_SHA" --format github
       - name: Verify both crates together before publishing either one
         if: runner.os == 'Linux'
-        run: cargo package --workspace --locked
+        run: |
+          cmp LICENSE crates/tonka-core/LICENSE
+          cmp LICENSE crates/tonka-cli/LICENSE
+          cargo package --workspace --locked
 
   native:
     strategy:

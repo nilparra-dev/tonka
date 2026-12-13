@@ -1,0 +1,86 @@
+name: Package and check a native binary
+
+on:
+  workflow_call:
+    inputs:
+      os:
+        type: string
+        required: true
+      target:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ${{ inputs.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ inputs.target }}
+      - name: Check the tag and build the archive
+        shell: bash
+        env:
+          TARGET: ${{ inputs.target }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: bash .github/package.sh "$TARGET" "$TAG"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tonka-${{ inputs.target }}
+          path: target/dist/
+          retention-days: ${{ github.ref_type == 'tag' && 30 || 3 }}
+          if-no-files-found: error
+
+  install:
+    needs: package
+    runs-on: ${{ inputs.os }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: tonka-${{ inputs.target }}
+      - name: Install, update and uninstall without a checkout or Rust build
+        shell: bash
+        env:
+          TARGET: ${{ inputs.target }}
+        run: |
+          set -euo pipefail
+          archives=(tonka-*-"$TARGET".tar.gz)
+          test "${#archives[@]}" = 1
+          archive=${archives[0]}
+          version=${archive#tonka-}
+          version=${version%-"$TARGET".tar.gz}
+          if command -v sha256sum >/dev/null; then
+            sha256sum -c "$archive.sha256"
+          else
+            shasum -a 256 -c "$archive.sha256"
+          fi
+
+          mkdir unpack bin repo
+          tar -xzf "$archive" -C unpack
+          test -s unpack/LICENSE
+          grep -Fq 'tonka help agents' unpack/skills/tonka/SKILL.md
+          binary=tonka
+          if [[ "$RUNNER_OS" == Windows ]]; then binary=tonka.exe; fi
+          cp "unpack/$binary" bin/
+          export PATH="$PWD/bin:$PATH"
+          cd repo
+          git init -q
+          test "$(tonka --version)" = "tonka $version ($GITHUB_SHA)"
+          tonka init
+          tonka doctor
+          tonka help agents > ../guide
+          for cmd in doctor review resume near adopt reopen edit; do
+            grep -Fq "tonka $cmd" ../guide
+            grep -Fq "tonka $cmd" ../unpack/skills/tonka/SKILL.md
+          done
+          id=$(tonka new "Check the installed binary" --area ci)
+          cp "../unpack/$binary" "../bin/$binary.new"
+          mv "../bin/$binary.new" "../bin/$binary"
+          tonka show "$id"
+          tonka lint
+          rm "../bin/$binary"
+          test ! -e "../bin/$binary"
+          test -s "TONKA/$id"

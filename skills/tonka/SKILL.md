@@ -18,7 +18,7 @@ An ID is an area, a dash and four lowercase Crockford base32 characters, like `a
 - No `TONKA/` directory means the repository does not use tonka. Don't run `tonka init` unless the user asks for it.
 - Run `tonka help agents` once per session. It comes with the installed binary, so it is the source of truth for the commands that exist. If it disagrees with this skill, follow the binary.
 - If `tonka` is not on the PATH, tell the user. Don't track work in some other way.
-- Run `tonka doctor` if the wrong binary, repository root or hook seems to be in use. It reads the setup without changing it. On exit 1, check `issues` in `tonka doctor --json` for fixes.
+- Run `tonka doctor` to check the binary path, repository root and hook without changing them. On exit 1, check `issues` in `tonka doctor --json` for fixes. If a command is missing, compare `tonka --version` with the commit the skill came from. Update the binary and skill from the same archive.
 
 ## Working on an item
 

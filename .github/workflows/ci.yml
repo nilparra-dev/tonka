@@ -3,6 +3,7 @@ name: ci
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -14,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: &platforms [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -35,57 +36,36 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         shell: bash
         run: cargo run --locked --quiet -p tonka -- lint --changed --base "$BASE_SHA" --format github
-      - name: Package the native binary
-        shell: bash
-        run: |
-          cargo build --locked --release -p tonka
-          binary=tonka
-          if [[ "$RUNNER_OS" == Windows ]]; then binary=tonka.exe; fi
-          tar -czf tonka.tar.gz -C target/release "$binary"
-          if [[ "$RUNNER_OS" == macOS ]]; then
-            shasum -a 256 tonka.tar.gz > SHA256SUMS
-          else
-            sha256sum tonka.tar.gz > SHA256SUMS
-          fi
-      - uses: actions/upload-artifact@v7
-        with:
-          name: tonka-${{ matrix.os }}
-          path: |
-            tonka.tar.gz
-            SHA256SUMS
-          retention-days: 3
-          if-no-files-found: error
+      - name: Verify both crates together before publishing either one
+        if: runner.os == 'Linux'
+        run: cargo package --workspace --locked
 
-  install:
-    needs: test
+  native:
     strategy:
       fail-fast: false
       matrix:
-        os: *platforms
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: tonka-${{ matrix.os }}
-      - name: Verify and use the binary without checking out the source
-        shell: bash
-        run: |
-          if [[ "$RUNNER_OS" == macOS ]]; then
-            shasum -a 256 -c SHA256SUMS
-          else
-            sha256sum -c SHA256SUMS
-          fi
-          mkdir bin repo
-          tar -xzf tonka.tar.gz -C bin
-          export PATH="$PWD/bin:$PATH"
-          cd repo
-          git init -q
-          tonka --version
-          tonka init
-          id=$(tonka new "Check the installed binary" --area ci)
-          test -f "TONKA/$id"
-          tonka show "$id"
-          tonka lint
+        include:
+          - {os: ubuntu-latest, target: x86_64-unknown-linux-gnu}
+          - {os: windows-latest, target: x86_64-pc-windows-msvc}
+          - {os: macos-latest, target: aarch64-apple-darwin}
+    uses: ./.github/workflows/package.yml
+    with:
+      os: ${{ matrix.os }}
+      target: ${{ matrix.target }}
+
+  extra-architectures:
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu}
+          - {os: windows-11-arm, target: aarch64-pc-windows-msvc}
+          - {os: macos-26-intel, target: x86_64-apple-darwin}
+    uses: ./.github/workflows/package.yml
+    with:
+      os: ${{ matrix.os }}
+      target: ${{ matrix.target }}
 
   msrv:
     runs-on: ubuntu-latest

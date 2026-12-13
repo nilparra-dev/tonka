@@ -6,20 +6,24 @@ There is no database, server or index. The files and git history are the source 
 
 ## Install
 
+For a prebuilt candidate, follow the [Windows, Linux and macOS instructions](docs/install.md). The archives are CI artifacts. There is no public release or package manager install yet.
+
+From a checkout with Rust 1.88 or newer:
+
 ```text
-cargo install --path crates/tonka-cli
+cargo install --locked --path crates/tonka-cli
 ```
 
-Release binaries and package managers are planned. The binary is `tonka`, the crate is `tonka`, the library is `tonka-core`.
+Install Git for history, blame and branch comparisons. See the [changelog](CHANGELOG.md) for this candidate.
 
 ### Check the installation
 
-Run `tonka doctor` to see which binary and repository you are using. In a source checkout, compare it with `cargo run --locked -p tonka -- doctor`. Two builds can have the same version but different commands.
+`tonka -V` prints the package version. `tonka --version` also shows the source commit when available. Compare it with `cargo run --locked -p tonka -- --version` in a checkout. `tonka doctor` identifies the executable and the repository. In JSON, `revision` is the build commit, not the current repository's `HEAD`. It is `null` when the source has no revision information.
 
 ```text
 $ tonka doctor
 binary: /usr/local/bin/tonka
-version: 0.1.0
+version: 0.1.0-rc.1
 root: /src/app
 git: git version 2.43.0
 repository: true
@@ -27,7 +31,7 @@ shallow: false
 format: 2
 commit-msg: missing (/src/app/.git/hooks/commit-msg)
 $ tonka doctor --json
-{"schema":1,"binary":"/usr/local/bin/tonka","version":"0.1.0","root":"/src/app","git":{"version":"git version 2.43.0","repository":true},"shallow":false,"format":"2","hook":{"path":"/src/app/.git/hooks/commit-msg","status":"missing"},"issues":[]}
+{"schema":1,"binary":"/usr/local/bin/tonka","version":"0.1.0-rc.1","revision":null,"root":"/src/app","git":{"version":"git version 2.43.0","repository":true},"shallow":false,"format":"2","hook":{"path":"/src/app/.git/hooks/commit-msg","status":"missing"},"issues":[]}
 ```
 
 `doctor` only reads the setup. It exits 0 when the checks pass and 1 when it finds problems, including missing Git, a shallow clone or a bad format header. Each issue includes a fix. Outside a Git repository, `shallow` and the hook path are `null`. Exit 2 means the check itself failed.
@@ -268,16 +272,16 @@ Use the actual target branch as `--base`. A missing Git repository, an invalid b
 
 ### For coding agents
 
-`tonka init` adds the work-tracking section to `AGENTS.md`, so the project announces that it uses tonka. `tonka help agents` prints a short guide. The `tonka` skill in [skills/tonka](skills/tonka/SKILL.md) has the full workflow, and OpenCode can load it when the repository has a `TONKA/` directory. Install it once per machine by copying `skills/tonka/` into OpenCode's global skills directory:
+`tonka init` adds the work-tracking section to `AGENTS.md`. `tonka help agents` prints a short guide. OpenCode can load the [full workflow](skills/tonka/SKILL.md) when the repository has a `TONKA/` directory. To install or update the skill, run the commands for your system from the extracted archive or the matching checkout. Back up any local edits to `SKILL.md` first.
 
 ```text
 # macOS and Linux
-mkdir -p ~/.config/opencode/skills
-cp -r skills/tonka ~/.config/opencode/skills/
+mkdir -p ~/.config/opencode/skills/tonka
+cp skills/tonka/SKILL.md ~/.config/opencode/skills/tonka/
 
 # Windows PowerShell
-New-Item -ItemType Directory -Force "$env:USERPROFILE\.config\opencode\skills" | Out-Null
-Copy-Item -Recurse skills\tonka "$env:USERPROFILE\.config\opencode\skills\"
+New-Item -ItemType Directory -Force "$HOME\.config\opencode\skills\tonka" | Out-Null
+Copy-Item skills\tonka\SKILL.md "$HOME\.config\opencode\skills\tonka\"
 ```
 
 For long results, `tonka ls --limit 10` prints the first ten items after filtering. `tonka show <id> --limit 3` prints up to three anchors and three commits, newest commit first. Use `--limit 0` for counts. With `--json` and a limit, `totals` gives the counts before the limit. The limit controls output only. Use `--all-history` with `show` to look beyond the latest 5,000 commits.
@@ -319,8 +323,31 @@ Use `fetch-depth: 0` with `actions/checkout` in CI. In a shallow clone, a missin
 
 ## Status
 
-Early, and used on its own repository. `tonka why`, `tonka review`, `tonka resume`, `tonka near`, `tonka adopt`, `tonka init` and the agent skill are in place. Release binaries and package managers are next. See [DESIGN.md](DESIGN.md) and [docs/adr](docs/adr/).
+Tonka tracks its own development. The first candidate is in testing. See [DESIGN.md](DESIGN.md) and [docs/adr](docs/adr/).
 
 ## License
 
-MIT.
+<details>
+<summary>MIT License</summary>
+
+Copyright (c) 2026 Nil Parra
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+</details>

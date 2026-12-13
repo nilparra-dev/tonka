@@ -310,9 +310,13 @@ The repository tracks its own work in `TONKA/`. The benchmark item was closed wi
 
 ### Distribution
 
-- Release binaries for Windows, Linux and macOS built with `cargo-dist`.
-- Install through Homebrew, Scoop or winget, `cargo install tonka`, and an npm wrapper package. Agents and their tooling usually install with `npx`, and Beads ships the same way.
-- `tonka` is free on crates.io and Homebrew as of 2026-11-11. On npm the name is taken by an unrelated package (a 0.0.1 release of static site utilities), so the wrapper needs a scoped name such as `@tonka/cli`, or `tonka-cli`.
+The first candidate uses the existing native CI runners. A [packaging script](.github/package.sh) builds one archive and SHA-256 checksum per target. A second runner downloads and tests the archive without checking out the repository. Revisit `cargo-dist` when we need installers or package manager integration.
+
+Run `ci` manually to test the [full matrix](docs/install.md) without a tag. Pushing a `v*` tag runs the same checks and requires the tag to match the workspace version, for example `v0.1.0-rc.1`. Neither path publishes a release. To reproduce one archive locally, run `bash .github/package.sh x86_64-pc-windows-msvc` from the root with the native target for your machine. The files go in `target/dist/`.
+
+Keep both crate versions and the exact `tonka-core` dependency in sync. Run `cargo package --workspace --locked` on stable Rust to verify both crates together. Before a public release, check the name and license, make sure the repository links work for readers and confirm the crate names again. Publish `tonka-core` first. Once the index lists it, verify and publish `tonka`, then test `cargo install --locked tonka --version 0.1.0-rc.1` outside the checkout with the published version. A prerelease needs an explicit version.
+
+Homebrew, Scoop or winget and an npm wrapper are future options. The npm name `tonka` belongs to an unrelated package.
 
 ### Editor support
 
@@ -335,7 +339,7 @@ Before any LSP, document the regex for TODO Tree and similar extensions so ancho
 
 1. **Walking skeleton.** Done. Items directory with a version header, anchor scanner, `new`, `show` and `lint`, running in the CI of the `tonka` repo.
 2. **Daily use.** Done. `ls`, `done`, trailers in `show`, `hook install`, `help agents`, `lint --changed` and `--format github`.
-3. **Adoption.** In progress. `why`, `review`, `resume`, `near`, `adopt`, one file per item, `init`, the `AGENTS.md` snippet and the agent skill are done. Still to do: a pre-commit hook, a CI example, release binaries and package managers.
+3. **Adoption.** In progress. Native candidates include the agent skill. Public releases, package managers, a pre-commit hook and a CI example for other projects are still pending.
 4. **Only if people ask.** A thin MCP wrapper, an LSP, sync with GitHub Issues, a scan cache.
 
 ## Open questions
@@ -347,7 +351,7 @@ Before any LSP, document the regex for TODO Tree and similar extensions so ancho
 
 - That hosted PR merges use the same line-based merge as local git. The adjacent conflicts that killed the single-file format were reproduced locally and are covered by tests; the per-item layout does not depend on any merge driver.
 - The ETH Zurich AGENTS.md study cited in prior art.
-- Whether "Tonka" as a name for a free software tool is a trademark problem. Hasbro owns Tonka for toys, which is a different class of goods, so the risk looks low. Worth a quick check before a public launch.
+- Check the public use of the Tonka name before launch. An available package name does not settle trademark rights.
 - Current details of every prior-art project. Most come from blogs and third-party listings, not official docs. Beads, for example, has moved to Dolt and to a new GitHub organization.
 
 ## Sources

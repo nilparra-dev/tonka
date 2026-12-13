@@ -67,7 +67,25 @@ enum Command {
         #[arg(long = "desc")]
         description: Option<String>,
     },
-    // TODO(items-fkbe): Change only the requested fields of an open item.
+    /// Edit an open item. Omitted fields keep their values.
+    Edit {
+        id: String,
+        /// Replace the title.
+        #[arg(long)]
+        title: Option<String>,
+        /// Replace all owners. Repeat for several.
+        #[arg(long)]
+        owner: Vec<String>,
+        /// Remove all owners.
+        #[arg(long, conflicts_with = "owner")]
+        clear_owners: bool,
+        /// Replace the description.
+        #[arg(long = "desc")]
+        description: Option<String>,
+        /// Remove the description.
+        #[arg(long, conflicts_with = "description")]
+        clear_desc: bool,
+    },
     /// List open items with their anchor count.
     Ls {
         /// Only items in this area.
@@ -328,6 +346,20 @@ fn run(cli: Cli) -> Result<ExitCode, Error> {
             let item =
                 workspace.create_item(&git, &area, &title, &owner, description.as_deref())?;
             emit(&output::new_item(&item, json))
+        }
+        Command::Edit {
+            id,
+            title,
+            owner,
+            clear_owners,
+            description,
+            clear_desc,
+        } => {
+            let owners = (clear_owners || !owner.is_empty()).then_some(owner.as_slice());
+            let description = description.as_deref().or(clear_desc.then_some(""));
+            let item =
+                workspace.edit_item(&parse_id(&id)?, title.as_deref(), owners, description)?;
+            emit(&output::open_item_change(&item, "edited", json))
         }
         Command::Ls { area, done, limit } => {
             let items = workspace.load_items()?;

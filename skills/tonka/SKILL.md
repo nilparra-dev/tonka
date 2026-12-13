@@ -74,7 +74,7 @@ An anchor pointing to a closed item means the TODO was left behind or the item w
 
 ## Don't
 
-- Edit item files by hand, except to fix a title or description the user asked you to change. Keep them to one line.
+- Edit item files by hand. Use `tonka edit <id>` with `--title`, `--desc` or `--owner`. Repeat `--owner` for every owner to keep. Use `--clear-desc` or `--clear-owners` to remove those fields. Read the item again after a conflict.
 - Reuse an ID or make one up. `tonka new` generates them.
 - Rename or move `TONKA/`, or add files to it other than item files and `TONKA/README`.
 - Use `tonka` for the user's private notes or for your own session scratch work. Items are shared with everyone who works on the repository.

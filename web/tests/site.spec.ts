@@ -7,7 +7,7 @@ test("copy the command shown in the guide, or select it if clipboard access fail
   await copy.click();
   await expect(page.getByRole("status")).toHaveText("Copied");
   const command = await page.evaluate(() => navigator.clipboard.readText());
-  expect(command).toBe("cargo install --locked --git https://github.com/nilparra-dev/tonka --tag v0.1.0-rc.1");
+  expect(command).toBe("cargo install --locked tonka --version 0.1.0-rc.1");
   await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: undefined }));
   await copy.click();
   await expect(page.getByRole("status")).toHaveText("Select and copy the command");

@@ -10,7 +10,7 @@ Use Git and Rust 1.88 or newer.
 To skip the Rust build, [install a prebuilt candidate](install.md#prebuilt-candidates).
 
 ```sh
-cargo install --locked --git https://github.com/nilparra-dev/tonka --tag v0.1.0-rc.1
+cargo install --locked tonka --version 0.1.0-rc.1
 ```
 
 Check `tonka --version`. If you have multiple installations, `tonka doctor`

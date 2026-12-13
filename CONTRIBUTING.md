@@ -109,7 +109,7 @@ Deployments tab and revert the change through a PR before the next deployment.
 
 Save this as `.github/workflows/tonka.yml` in a project that uses Tonka. It checks the PR head against the event's base commit, even when the target isn't the default branch. Full history lets Tonka find the merge base and verify old IDs.
 
-The install step pins Tonka to the release tag. Update the tag when you upgrade the CLI.
+The install step pins the CLI version from crates.io. Update it when you upgrade Tonka.
 
 ```yaml
 name: Tonka
@@ -122,7 +122,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo install --locked --git https://github.com/nilparra-dev/tonka --tag v0.1.0-rc.1
+      - run: cargo install --locked tonka --version 0.1.0-rc.1
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha }}

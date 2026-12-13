@@ -15,6 +15,29 @@ use crate::{Error, Result, atomic};
 /// a hook somebody else wrote.
 const MARKER: &str = "# Installed by tonka.";
 
+pub(crate) fn status(path: &Path) -> Result<&'static str> {
+    let metadata = match fs::metadata(path) {
+        Ok(metadata) => metadata,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok("missing"),
+        Err(err) => return Err(Error::io(path, err)),
+    };
+    if !metadata.is_file() {
+        return Ok("disabled");
+    }
+    let bytes = fs::read(path).map_err(|err| Error::io(path, err))?;
+    if !String::from_utf8_lossy(&bytes).contains(MARKER) {
+        return Ok("foreign");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o111 == 0 {
+            return Ok("disabled");
+        }
+    }
+    Ok("tonka")
+}
+
 /// The hook never blocks a commit: if `tonka` is missing or fails, the
 /// commit goes through without a trailer.
 pub const SCRIPT: &str = r#"#!/bin/sh

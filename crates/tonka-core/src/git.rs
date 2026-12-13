@@ -233,6 +233,42 @@ impl ShellGit {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     }
 
+    pub(crate) fn version(&self) -> Result<Option<String>> {
+        let version = self.stdout_or_error(&["--version"])?;
+        Ok((!version.is_empty()).then(|| version.trim().to_owned()))
+    }
+
+    /// Unlike `toplevel`, doctor must distinguish a broken repository from
+    /// a missing one. Git uses exit 128 for both, so pin the diagnostic locale.
+    pub(crate) fn worktree_shallow(&self) -> Result<Option<bool>> {
+        let output = Command::new("git")
+            .current_dir(&self.dir)
+            .env("LC_ALL", "C")
+            .args(STABLE)
+            .args([
+                "rev-parse",
+                "--is-inside-work-tree",
+                "--is-shallow-repository",
+            ])
+            .output()
+            .map_err(|err| Error::Git(format!("could not run git: {err}")))?;
+        if !output.status.success() {
+            let message = String::from_utf8_lossy(&output.stderr);
+            if message.starts_with("fatal: not a git repository") {
+                return Ok(None);
+            }
+            return Err(Error::Git(message.trim().to_owned()));
+        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let mut lines = stdout.lines();
+        match (lines.next(), lines.next()) {
+            (Some("false"), _) => Ok(None),
+            (Some("true"), Some("true")) => Ok(Some(true)),
+            (Some("true"), Some("false")) => Ok(Some(false)),
+            _ => Err(Error::Git("unexpected output from git rev-parse".into())),
+        }
+    }
+
     fn has_head(&self) -> Result<bool> {
         self.rev_exists("HEAD")
     }

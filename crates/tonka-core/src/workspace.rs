@@ -164,7 +164,7 @@ impl Workspace {
         Ok(Some(Items::from_parts(header, items, invalid)))
     }
 
-    fn read_header(&self) -> Result<Option<Header>> {
+    pub(crate) fn read_header(&self) -> Result<Option<Header>> {
         let path = self.readme_path();
         match fs::read_to_string(&path) {
             Ok(content) => Ok(Some(parse_header(&content))),

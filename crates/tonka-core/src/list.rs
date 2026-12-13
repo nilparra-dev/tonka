@@ -1,9 +1,9 @@
 //! `tonka ls`: open items with their anchor counts, or closed items from
 //! history.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
-use crate::history::{ClosedItem, ItemsHistory};
+use crate::history::{ClosedItem, ItemsHistory, States};
 use crate::id::Id;
 use crate::items::{Item, Items};
 use crate::scan::Anchor;
@@ -38,14 +38,8 @@ pub fn closed_items(
     history: &ItemsHistory,
     area: Option<&str>,
 ) -> Vec<ClosedItem> {
-    let open: HashSet<Id> = items
-        .into_iter()
-        .flat_map(|items| items.items())
-        .map(|(_, item)| item.id.clone())
-        .collect();
-    history
-        .closed_items(&open)
-        .into_iter()
+    States::from_history(items, history)
+        .into_closed()
         .filter(|closed| area.is_none_or(|area| closed.item.id.area() == area))
         .collect()
 }

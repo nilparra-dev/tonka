@@ -322,7 +322,9 @@ impl Items {
     }
 
     pub fn get_stored(&self, id: &Id) -> Option<&StoredItem> {
-        self.items.iter().find(|stored| &stored.item.id == id)
+        // Keep the first match even when lint will report a duplicate ID.
+        let index = self.items.partition_point(|stored| &stored.item.id < id);
+        self.items.get(index).filter(|stored| &stored.item.id == id)
     }
 
     pub fn contains(&self, id: &Id) -> bool {

@@ -38,8 +38,12 @@ pub fn error_code(error: &Error) -> &'static str {
 pub fn error_json(code: &str, message: &str) -> String {
     to_line(json!({
         "schema": SCHEMA,
-        "error": { "code": code, "message": message },
+        "error": error_fields(code, message),
     }))
+}
+
+fn error_fields(code: &str, message: &str) -> Value {
+    json!({"code": code, "message": message})
 }
 
 /// `tonka help agents`. Agents read this once and then rely on it, so it is
@@ -220,7 +224,7 @@ pub fn ls_done(items: &[ClosedItem], limit: Option<usize>, as_json: bool) -> Str
 /// ```
 pub fn show(report: &Report, limit: Option<usize>, as_json: bool) -> String {
     if as_json {
-        return show_json(report, limit);
+        return with_totals(report_json(report, limit), limit, report_totals(report));
     }
     let mut out = String::new();
     let _ = write!(out, "{} {}", report.id, report.status.as_str());
@@ -245,31 +249,22 @@ pub fn show(report: &Report, limit: Option<usize>, as_json: bool) -> String {
     out
 }
 
-fn show_json(report: &Report, limit: Option<usize>) -> String {
+fn report_json(report: &Report, limit: Option<usize>) -> Value {
     let item = report.item.as_ref();
-    with_totals(
-        json!({
-            "schema": SCHEMA,
-            "id": report.id.as_str(),
-            "status": report.status.as_str(),
-            "title": item.map(|i| i.title.as_str()),
-            "owners": item.map_or(&[][..], |i| &i.owners[..]),
-            "description": item.and_then(|i| i.description.as_deref()),
-            "anchors": first(&report.anchors, limit).iter().map(|a| json!({
-                "path": a.path,
-                "line": a.line,
-                "column": a.column,
-                "kind": a.kind,
-                "text": a.text,
-            })).collect::<Vec<_>>(),
-            "commits": first(&report.commits, limit).iter().map(|c| json!({
-                "hash": c.hash,
-                "subject": c.subject,
-            })).collect::<Vec<_>>(),
-        }),
-        limit,
-        json!({"anchors": report.anchors.len(), "commits": report.commits.len()}),
-    )
+    json!({
+        "schema": SCHEMA,
+        "id": report.id.as_str(),
+        "status": report.status.as_str(),
+        "title": item.map(|i| i.title.as_str()),
+        "owners": item.map_or(&[][..], |i| &i.owners[..]),
+        "description": item.and_then(|i| i.description.as_deref()),
+        "anchors": anchors_json(first(&report.anchors, limit)),
+        "commits": first(&report.commits, limit).iter().map(commit_ref_json).collect::<Vec<_>>(),
+    })
+}
+
+fn report_totals(report: &Report) -> Value {
+    json!({"anchors": report.anchors.len(), "commits": report.commits.len()})
 }
 
 /// Plain TODOs to item IDs, as a plan or as applied changes.
@@ -403,22 +398,8 @@ pub fn near(report: &NearReport, limit: Option<usize>, as_json: bool) -> String 
 
 fn near_reason_json(reason: &NearReason) -> Value {
     match reason {
-        NearReason::AnchorLine(anchor) => json!({
-            "reason": "anchor-line",
-            "path": anchor.path,
-            "line": anchor.line,
-            "column": anchor.column,
-            "kind": anchor.kind,
-            "text": anchor.text,
-        }),
-        NearReason::AnchorFile(anchor) => json!({
-            "reason": "anchor-file",
-            "path": anchor.path,
-            "line": anchor.line,
-            "column": anchor.column,
-            "kind": anchor.kind,
-            "text": anchor.text,
-        }),
+        NearReason::AnchorLine(anchor) => anchor_json(anchor, Some("anchor-line")),
+        NearReason::AnchorFile(anchor) => anchor_json(anchor, Some("anchor-file")),
         NearReason::Commit(commit) => json!({
             "reason": "commit",
             "hash": commit.hash,
@@ -430,32 +411,13 @@ fn near_reason_json(reason: &NearReason) -> Value {
 /// The bounded context for a new session.
 pub fn resume(report: &Report, limit: usize, as_json: bool) -> String {
     if as_json {
-        let anchors = first(&report.anchors, Some(limit));
-        let commits = first(&report.commits, Some(limit));
-        return to_line(json!({
-            "schema": SCHEMA,
-            "id": report.id.as_str(),
-            "status": report.status.as_str(),
-            "title": report.item.as_ref().map(|item| item.title.as_str()),
-            "owners": report.item.as_ref().map_or(&[][..], |item| &item.owners[..]),
-            "description": report.item.as_ref().and_then(|item| item.description.as_deref()),
-            "anchors": anchors.iter().map(|anchor| json!({
-                "path": anchor.path,
-                "line": anchor.line,
-                "column": anchor.column,
-                "kind": anchor.kind,
-                "text": anchor.text,
-            })).collect::<Vec<_>>(),
-            "commits": commits.iter().map(commit_ref_json).collect::<Vec<_>>(),
-            "closed_by": report.closed.as_ref().map(|closed| json!({
-                "hash": closed.hash,
-                "subject": closed.subject,
-            })),
-            "totals": {
-                "anchors": report.anchors.len(),
-                "commits": report.commits.len(),
-            },
-        }));
+        let mut result = report_json(report, Some(limit));
+        result["closed_by"] = report.closed.as_ref().map_or(
+            Value::Null,
+            |closed| json!({"hash": closed.hash, "subject": closed.subject}),
+        );
+        result["totals"] = report_totals(report);
+        return to_line(result);
     }
 
     let mut out = String::new();
@@ -500,10 +462,7 @@ pub fn why(report: &tonka_core::why::Report, as_json: bool, explain: bool) -> St
             "schema": SCHEMA,
             "path": report.path,
             "line": report.line,
-            "commit": report.commit.as_ref().map(|commit| json!({
-                "hash": commit.hash,
-                "subject": commit.subject,
-            })),
+            "commit": report.commit.as_ref().map(commit_ref_json),
             "items": report.items.iter().map(|trace| {
                 let mut item = json!({
                     "id": trace.id.as_str(),
@@ -678,22 +637,27 @@ pub fn review(report: &ReviewReport, limit: Option<usize>, as_json: bool) -> Str
     out
 }
 
-fn anchors_json(anchors: &[Anchor]) -> Vec<serde_json::Value> {
+fn anchors_json(anchors: &[Anchor]) -> Vec<Value> {
     anchors
         .iter()
-        .map(|anchor| {
-            json!({
-                "path": anchor.path,
-                "line": anchor.line,
-                "column": anchor.column,
-                "kind": anchor.kind,
-                "text": anchor.text,
-            })
-        })
+        .map(|anchor| anchor_json(anchor, None))
         .collect()
 }
 
-fn commit_ref_json(commit: &Commit) -> serde_json::Value {
+fn anchor_json(anchor: &Anchor, reason: Option<&str>) -> Value {
+    let mut value = json!({});
+    if let Some(reason) = reason {
+        value["reason"] = json!(reason);
+    }
+    value["path"] = json!(anchor.path);
+    value["line"] = json!(anchor.line);
+    value["column"] = json!(anchor.column);
+    value["kind"] = json!(anchor.kind);
+    value["text"] = json!(anchor.text);
+    value
+}
+
+fn commit_ref_json(commit: &Commit) -> Value {
     json!({ "hash": commit.hash, "subject": commit.subject })
 }
 
@@ -795,7 +759,7 @@ pub fn lint_json(problems: &[Problem], incomplete: Option<&str>) -> String {
         "problems": problems_json(problems),
     });
     if let Some(message) = incomplete {
-        result["error"] = json!({"code": "incomplete_history", "message": message});
+        result["error"] = error_fields("incomplete_history", message);
     }
     to_line(result)
 }

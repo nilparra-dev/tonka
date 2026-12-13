@@ -6,12 +6,79 @@ use std::collections::{BTreeMap, HashSet};
 use crate::Result;
 use crate::git::{ClosedCommit, FileChange, Git};
 use crate::id::Id;
-use crate::items::{FILE_NAME, Item, item_id_from_path, parse_item_file, parse_item_line};
+use crate::items::{FILE_NAME, Item, Items, item_id_from_path, parse_item_file};
+use crate::show::Status;
 
 /// How many commits `show` and `lint` read for trailers by default.
 /// `--all-history` lifts the limit. The items directory history is always read
 /// in full: it is short, and closed items can be old.
 pub const DEFAULT_HISTORY: usize = 5000;
+
+/// The workspace takes precedence over recorded closures. Use the existing
+/// sorted item list even for a single lookup, without building a second index.
+#[derive(Default)]
+pub(crate) struct States<'a> {
+    items: Option<&'a Items>,
+    closed: BTreeMap<Id, ClosedItem>,
+}
+
+impl<'a> States<'a> {
+    fn local(&self, id: &Id) -> Option<(Status, &Item)> {
+        let items = self.items?;
+        if let Some(item) = items.get(id) {
+            return Some((Status::Open, item));
+        }
+        items.pending.get(id).map(|item| (Status::Pending, item))
+    }
+
+    pub(crate) fn from_history(items: Option<&'a Items>, history: &ItemsHistory) -> Self {
+        let mut states = Self {
+            items,
+            ..Self::default()
+        };
+        states.closed = history.closures_for(|id| states.local(id).is_none());
+        states
+    }
+
+    pub(crate) fn query<'i>(
+        git: &dyn Git,
+        items: Option<&'a Items>,
+        ids: impl IntoIterator<Item = &'i Id>,
+    ) -> Result<Self> {
+        let mut states = Self {
+            items,
+            ..Self::default()
+        };
+        let missing: HashSet<_> = ids
+            .into_iter()
+            .filter(|id| states.local(id).is_none())
+            .collect();
+        let Some(&first) = missing.iter().next() else {
+            return Ok(states);
+        };
+        let history = if missing.len() == 1 {
+            ItemsHistory::read_item(git, first)?
+        } else {
+            ItemsHistory::read(git, None)?
+        };
+        states.closed = history.closures_for(|id| missing.contains(id));
+        Ok(states)
+    }
+
+    pub(crate) fn resolve(&self, id: &Id) -> (Status, Option<Item>) {
+        if let Some((status, item)) = self.local(id) {
+            return (status, Some(item.clone()));
+        }
+        match self.closed.get(id) {
+            Some(closed) => (Status::Done, Some(closed.item.clone())),
+            None => (Status::Unknown, None),
+        }
+    }
+
+    pub(crate) fn into_closed(self) -> impl Iterator<Item = ClosedItem> {
+        self.closed.into_values()
+    }
+}
 
 /// An item that is closed: deleted from the items directory, or recorded by a
 /// paired `Work-Closed` trailer when its file never appeared on `HEAD`. Its
@@ -72,44 +139,38 @@ impl ItemsHistory {
     /// Items whose latest change was a deletion and that are not in `open`,
     /// sorted by ID. File history takes precedence over squash trailers.
     pub fn closed_items(&self, open: &HashSet<Id>) -> Vec<ClosedItem> {
+        self.closures_for(|id| !open.contains(id))
+            .into_values()
+            .collect()
+    }
+
+    fn closures_for(&self, include: impl Fn(&Id) -> bool) -> BTreeMap<Id, ClosedItem> {
         let mut closed = BTreeMap::new();
         let mut seen = HashSet::new();
+        // Even a reopen or edit rules out older deletions and squash trailers.
         for change in &self.changes {
-            // A reopen supersedes an older deletion even when the working
-            // tree has already lost the file again.
-            if !seen.insert(change.path.as_str()) {
-                continue;
-            }
-            if let Some(id) = item_id_from_path(&change.path)
-                && !open.contains(&id)
+            if seen.insert(change.path.as_str())
+                && let Some(id) = item_id_from_path(&change.path)
+                && include(&id)
                 && let Some(closure) = deletion(change, &id)
             {
                 closed.insert(id, closure);
             }
         }
         for closure in &self.closures {
-            if open.contains(&closure.item.id)
-                || seen.contains(item_path(&closure.item.id).as_str())
-            {
-                continue;
+            let id = &closure.item.id;
+            if include(id) && !seen.contains(item_path(id).as_str()) {
+                closed.insert(id.clone(), closure.clone());
             }
-            closed.insert(closure.item.id.clone(), closure.clone());
         }
-        closed.into_values().collect()
+        closed
     }
 
     /// The closed item with this ID, if `id` is not open. Only changes to
     /// `TONKA/<id>` matter, so `read_item` is enough unless this history was
     /// read in full for other reasons. File history wins over a trailer.
     pub fn closed_item(&self, id: &Id) -> Option<ClosedItem> {
-        let path = item_path(id);
-        if let Some(change) = self.changes.iter().find(|change| change.path == path) {
-            return deletion(change, id);
-        }
-        self.closures
-            .iter()
-            .find(|closure| &closure.item.id == id)
-            .cloned()
+        self.closures_for(|candidate| candidate == id).remove(id)
     }
 
     /// Every ID that was ever added to the items directory or recorded in a
@@ -168,20 +229,15 @@ fn closed_from_trailers(commits: Vec<ClosedCommit>) -> Vec<ClosedItem> {
     closures
 }
 
-/// Git diff lines carry the file bytes, including a UTF-8 BOM if the file has
-/// one. Item files accept a BOM, so history has to ignore it the same way.
-const BOM: char = '\u{feff}';
-
 fn parse_lines(lines: &[String]) -> impl Iterator<Item = Item> + '_ {
-    lines
-        .iter()
-        .filter_map(|line| parse_item_line(line.strip_prefix(BOM).unwrap_or(line)).ok())
+    lines.iter().filter_map(|line| parse_item_file(line).ok())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::fake::FakeGit;
+    use crate::items::parse_item_line;
 
     fn change(hash: &str, path: &str, removed: &[&str], added: &[&str]) -> FileChange {
         FileChange {
@@ -225,6 +281,23 @@ mod tests {
             change("c2", "TONKA/bill-2m9q", &[], &["bill-2m9q  PDF invoices"]),
             change("c1", "TONKA/web-0000", &[], &["web-0000  Web"]),
         ])
+    }
+
+    #[test]
+    fn pending_deletion_supersedes_an_older_closure_in_both_queries() {
+        let auth = id("auth-7f3k");
+        let mut items = Items::empty();
+        let item = parse_item_line("auth-7f3k  Reopened").unwrap();
+        items.pending.insert(auth.clone(), item.clone());
+        let git = FakeGit::default();
+        let single = States::query(&git, Some(&items), [&auth]).unwrap();
+        let batch = States::from_history(Some(&items), &history());
+        for states in [single, batch] {
+            assert_eq!(states.resolve(&auth), (Status::Pending, Some(item.clone())));
+            assert!(!states.into_closed().any(|closed| closed.item.id == auth));
+        }
+        assert!(git.history_queries.borrow().is_empty());
+        assert!(git.closed_queries.borrow().is_empty());
     }
 
     #[test]

@@ -3,9 +3,9 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use crate::git::Git;
+use crate::git::{Git, diff_path};
 use crate::id::Id;
-use crate::items::{FILE_NAME, item_id_from_path, parse_item_line};
+use crate::items::{FILE_NAME, item_id_from_path, parse_item_file};
 use crate::{Error, Result, text};
 
 /// The ref `lint --changed` compares against: `base` if given, otherwise
@@ -260,7 +260,7 @@ impl ChangedLines {
             let line = line.strip_suffix('\r').unwrap_or(line);
             if let Some(rest) = line.strip_prefix("diff --git ") {
                 current = None;
-                diff_file = diff_git_path(rest);
+                diff_file = diff_path(rest);
                 // Item files are small and have one meaningful line: any
                 // entry in the diff changes the whole file. That is what
                 // catches emptied files and extra lines.
@@ -493,23 +493,7 @@ fn old_item_id(lines: &[String]) -> Option<Id> {
     if lines.next().is_some() {
         return None;
     }
-    let line = line.strip_prefix('\u{feff}').unwrap_or(line);
-    parse_item_line(line).ok().map(|item| item.id)
-}
-
-/// The `b/` path from a `diff --git a/... b/...` line. Splitting from the
-/// right keeps paths with spaces working.
-fn diff_git_path(rest: &str) -> Option<String> {
-    if let Some((_, path)) = rest.rsplit_once(" b/") {
-        return Some(path.trim_matches('"').to_owned());
-    }
-    let path = rest.split_whitespace().nth(1)?;
-    Some(
-        path.strip_prefix("b/")
-            .unwrap_or(path)
-            .trim_matches('"')
-            .to_owned(),
-    )
+    parse_item_file(line).ok().map(|item| item.id)
 }
 
 /// The new-file range of a hunk header such as `@@ -3,2 +4,5 @@`, or `None`

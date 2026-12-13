@@ -9,7 +9,7 @@ use crate::Result;
 use crate::changes::{self, ChangedLines};
 use crate::check;
 use crate::git::{Commit, Git};
-use crate::history::{ClosedItem, ItemsHistory};
+use crate::history::{ItemsHistory, States};
 use crate::id::Id;
 use crate::items::{FILE_NAME, Item, Items};
 use crate::scan::{self, Anchor};
@@ -97,21 +97,17 @@ pub fn build(workspace: &Workspace, git: &dyn Git, options: Options<'_>) -> Resu
         let scan = workspace.scan_paths(&changed.paths());
         (merge_base, changed, workspace.query_items(git)?, scan)
     };
-    let current_open: HashSet<Id> = items
-        .iter()
-        .flat_map(|items| items.items())
-        .map(|(_, item)| item.id.clone())
-        .collect();
     let history = ItemsHistory::read(git, None)?;
-    let closed: BTreeMap<Id, ClosedItem> = history
-        .closed_items(&current_open)
-        .into_iter()
-        .map(|closed| (closed.item.id.clone(), closed))
-        .collect();
+    let states = States::from_history(items.as_ref(), &history);
     // Removed anchors only count for items that exist or existed. The history
     // read above already knows every ID that was ever added.
     let mut known = history.ever_added();
-    known.extend(current_open.iter().cloned());
+    known.extend(
+        items
+            .iter()
+            .flat_map(|items| items.items())
+            .map(|(_, item)| item.id.clone()),
+    );
 
     // One log for the range. Item blocks index it instead of asking git again.
     let commits = git.log(Some(&format!("{merge_base}..HEAD")), None)?;
@@ -134,15 +130,7 @@ pub fn build(workspace: &Workspace, git: &dyn Git, options: Options<'_>) -> Resu
         .collect();
 
     let changes = item_changes(&changed, items.as_ref());
-    let items = assemble(
-        items.as_ref(),
-        &known,
-        &closed,
-        &commits,
-        changes,
-        &added,
-        &removed,
-    );
+    let items = assemble(&states, &known, &commits, changes, &added, &removed);
     let unlinked = commits
         .iter()
         .filter(|commit| !has_valid_work(commit))
@@ -225,9 +213,8 @@ fn record_change(changes: &mut BTreeMap<Id, ItemChange>, id: Id, change: ItemCha
 /// count for IDs that are open now or that the items history recorded: a
 /// removed example in a doc points at no item and is not a finding.
 fn assemble(
-    items: Option<&Items>,
+    states: &States<'_>,
     known: &HashSet<Id>,
-    closed: &BTreeMap<Id, ClosedItem>,
     commits: &[Commit],
     changes: BTreeMap<Id, ItemChange>,
     added: &[Anchor],
@@ -236,16 +223,16 @@ fn assemble(
     let mut reviews: BTreeMap<Id, ItemReview> = BTreeMap::new();
 
     for (id, change) in changes {
-        review_entry(&mut reviews, &id, items, closed).change = Some(change);
+        review_entry(&mut reviews, &id, states).change = Some(change);
     }
     for anchor in added {
-        review_entry(&mut reviews, &anchor.id, items, closed)
+        review_entry(&mut reviews, &anchor.id, states)
             .added
             .push(anchor.clone());
     }
     for anchor in removed {
         if known.contains(&anchor.id) {
-            review_entry(&mut reviews, &anchor.id, items, closed)
+            review_entry(&mut reviews, &anchor.id, states)
                 .removed
                 .push(anchor.clone());
         }
@@ -253,13 +240,9 @@ fn assemble(
     for commit in commits {
         // A commit with two Work lines links both items; a repeated line
         // still links one.
-        let ids: BTreeSet<Id> = commit
-            .work
-            .iter()
-            .filter_map(|work| Id::parse(work))
-            .collect();
+        let ids: BTreeSet<Id> = commit.work_ids().collect();
         for id in ids {
-            review_entry(&mut reviews, &id, items, closed)
+            review_entry(&mut reviews, &id, states)
                 .commits
                 .push(commit.clone());
         }
@@ -270,17 +253,10 @@ fn assemble(
 fn review_entry<'a>(
     reviews: &'a mut BTreeMap<Id, ItemReview>,
     id: &Id,
-    items: Option<&Items>,
-    closed: &BTreeMap<Id, ClosedItem>,
+    states: &States<'_>,
 ) -> &'a mut ItemReview {
     reviews.entry(id.clone()).or_insert_with(|| {
-        let (status, item) = match crate::show::local_item(items, id) {
-            Some((status, item)) => (status, Some(item)),
-            None => match closed.get(id) {
-                Some(closed) => (Status::Done, Some(closed.item.clone())),
-                None => (Status::Unknown, None),
-            },
-        };
+        let (status, item) = states.resolve(id);
         ItemReview {
             id: id.clone(),
             status,
@@ -294,7 +270,7 @@ fn review_entry<'a>(
 }
 
 fn has_valid_work(commit: &Commit) -> bool {
-    commit.work.iter().any(|value| Id::parse(value).is_some())
+    commit.work_ids().next().is_some()
 }
 
 #[cfg(test)]
@@ -327,15 +303,6 @@ mod tests {
             })
             .collect();
         Items::from_parts(Header::Current, items, Vec::new())
-    }
-
-    fn closed(id_text: &str, hash: &str) -> ClosedItem {
-        let item = parse_item_line(id_text).unwrap();
-        ClosedItem {
-            item,
-            hash: hash.into(),
-            subject: format!("subject {hash}"),
-        }
     }
 
     fn anchor(path: &str, line: u64, id_text: &str, text: &str) -> Anchor {
@@ -571,7 +538,11 @@ diff --git a/TONKA/auth-7f3k b/TONKA/auth-7f3k
     #[test]
     fn assembles_status_change_anchors_and_commits() {
         let items = items(&["auth-7f3k  Passkey login"]);
-        let closed = BTreeMap::from([(id("bill-2m9q"), closed("bill-2m9q  PDF invoices", "c1"))]);
+        let history = ItemsHistory::from_changes(vec![crate::git::FileChange {
+            path: "TONKA/bill-2m9q".into(),
+            removed: vec!["bill-2m9q  PDF invoices".into()],
+            ..Default::default()
+        }]);
         let known = HashSet::from([id("auth-7f3k"), id("bill-2m9q")]);
         let commits = [
             commit("c3", &["web-0000"]),
@@ -588,9 +559,8 @@ diff --git a/TONKA/auth-7f3k b/TONKA/auth-7f3k
             anchor("docs/guide.md", 3, "demo-0000", "example"),
         ];
         let reviews = assemble(
-            Some(&items),
+            &States::from_history(Some(&items), &history),
             &known,
-            &closed,
             &commits,
             changes,
             &added,
@@ -644,9 +614,8 @@ diff --git a/TONKA/auth-7f3k b/TONKA/auth-7f3k
     fn a_commit_with_two_work_lines_links_both_items() {
         let commits = [commit("c1", &["auth-7f3k", "bill-2m9q"])];
         let reviews = assemble(
-            None,
+            &States::default(),
             &HashSet::new(),
-            &BTreeMap::new(),
             &commits,
             BTreeMap::new(),
             &[],

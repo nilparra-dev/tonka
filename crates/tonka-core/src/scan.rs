@@ -8,7 +8,7 @@ use std::sync::{LazyLock, Mutex};
 
 use grep_regex::RegexMatcher;
 use grep_searcher::{BinaryDetection, Searcher, SearcherBuilder, Sink, SinkMatch};
-use ignore::{DirEntry, WalkBuilder, WalkState};
+use ignore::{WalkBuilder, WalkState};
 use regex::bytes::Regex;
 
 use crate::id::{self, Id};
@@ -83,7 +83,7 @@ pub struct Scan {
 /// exclude, including hidden files, skipping `.git`, binary files and the
 /// `TONKA` directory.
 pub fn scan(root: &Path) -> Scan {
-    run_walker(root, true, |_| true)
+    run_walker(root, walker(root, None, true))
 }
 
 /// Scans only the given paths, relative to `root`. Used by `lint --changed`
@@ -120,7 +120,23 @@ fn scan_selected(root: &Path, paths: &[String], local_ignores: bool) -> Scan {
         return Scan::default();
     }
 
+    run_walker(root, walker(root, Some(targets), local_ignores))
+}
+
+pub(crate) fn walker(
+    root: &Path,
+    targets: Option<HashSet<PathBuf>>,
+    local_ignores: bool,
+) -> WalkBuilder {
+    let mut builder = WalkBuilder::new(root);
+    builder
+        .hidden(false)
+        .parents(local_ignores)
+        .git_global(local_ignores)
+        .require_git(false);
     let mut ancestors = HashSet::new();
+    let all = targets.is_none();
+    let targets = targets.unwrap_or_default();
     for target in &targets {
         for dir in target.ancestors().skip(1) {
             if dir == root || !ancestors.insert(dir.to_path_buf()) {
@@ -133,28 +149,20 @@ fn scan_selected(root: &Path, paths: &[String], local_ignores: bool) -> Scan {
         .filter(|path| path.is_dir())
         .cloned()
         .collect();
-    run_walker(root, local_ignores, move |entry| {
+    builder.filter_entry(move |entry| {
+        if entry.file_name() == ".git" || entry.file_name() == FILE_NAME {
+            return false;
+        }
         let path = entry.path();
-        entry.depth() == 0
+        all || entry.depth() == 0
             || targets.contains(path)
             || ancestors.contains(path)
             || (!directories.is_empty() && path.ancestors().any(|dir| directories.contains(dir)))
-    })
+    });
+    builder
 }
 
-fn run_walker<F>(root: &Path, local_ignores: bool, filter: F) -> Scan
-where
-    F: Fn(&DirEntry) -> bool + Send + Sync + 'static,
-{
-    let mut builder = WalkBuilder::new(root);
-    builder
-        .hidden(false)
-        .parents(local_ignores)
-        .git_global(local_ignores)
-        .require_git(false)
-        .filter_entry(move |entry| {
-            entry.file_name() != ".git" && entry.file_name() != FILE_NAME && filter(entry)
-        });
+fn run_walker(root: &Path, builder: WalkBuilder) -> Scan {
     let matcher = RegexMatcher::new(LOOKALIKE_PATTERN).expect("the anchor pattern is valid");
     let regex = &*LOOKALIKE;
     let anchors = Mutex::new(Vec::new());
@@ -336,11 +344,33 @@ pub(crate) fn typo_position(s: &str) -> Option<usize> {
     invalid.next().is_none().then_some(area.len() + 1 + index)
 }
 
-fn relative_path(root: &Path, path: &Path) -> String {
+pub(crate) fn relative_path(root: &Path, path: &Path) -> String {
     let relative = path.strip_prefix(root).unwrap_or(path);
     relative
         .components()
         .map(|c| c.as_os_str().to_string_lossy())
         .collect::<Vec<_>>()
         .join("/")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn snapshot_keeps_nested_ignores_but_skips_parent_rules() {
+        let parent = tempfile::tempdir().unwrap();
+        let root = parent.path().join("repo");
+        let src = root.join("src");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(parent.path().join(".ignore"), "local.rs\n").unwrap();
+        fs::write(src.join(".ignore"), "ignored.rs\n").unwrap();
+        for name in ["local.rs", "ignored.rs", "other.rs"] {
+            fs::write(src.join(name), "fn main() {}").unwrap();
+        }
+        let paths = ["src/local.rs".to_owned(), "src/ignored.rs".to_owned()];
+        assert!(scan_paths(&root, &paths).files.is_empty());
+        assert_eq!(scan_snapshot(&root, &paths).files, ["src/local.rs"]);
+    }
 }

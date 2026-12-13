@@ -3,13 +3,13 @@
 //! One scan of the requested path, one history of that path and one read of
 //! the items history. Everything else is assembled from those three answers.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::Result;
 use crate::git::{Commit, Git};
-use crate::history::{ClosedItem, ItemsHistory};
+use crate::history::{ItemsHistory, States};
 use crate::id::Id;
-use crate::items::{Item, Items};
+use crate::items::Item;
 use crate::scan::Anchor;
 use crate::show::Status;
 use crate::workspace::Workspace;
@@ -76,17 +76,7 @@ pub fn build(
     let commits = git.path_log(path, None)?;
 
     let items = workspace.query_items(git)?;
-    let current_open: HashSet<Id> = items
-        .iter()
-        .flat_map(|items| items.items())
-        .map(|(_, item)| item.id.clone())
-        .collect();
-    let history = ItemsHistory::read(git, None)?;
-    let closed: BTreeMap<Id, ClosedItem> = history
-        .closed_items(&current_open)
-        .into_iter()
-        .map(|closed| (closed.item.id.clone(), closed))
-        .collect();
+    let states = States::from_history(items.as_ref(), &ItemsHistory::read(git, None)?);
 
     let mut matches: BTreeMap<Id, Match> = BTreeMap::new();
 
@@ -98,7 +88,7 @@ pub fn build(
         } else {
             Reason::AnchorFile(anchor.clone())
         };
-        match_entry(&mut matches, &anchor.id, items.as_ref(), &closed)
+        match_entry(&mut matches, &anchor.id, &states)
             .reasons
             .push(reason);
     }
@@ -106,13 +96,9 @@ pub fn build(
     // A commit with two valid `Work:` lines relates to both items; a repeated
     // line still links one.
     for commit in &commits {
-        let ids: BTreeSet<Id> = commit
-            .work
-            .iter()
-            .filter_map(|work| Id::parse(work))
-            .collect();
+        let ids: BTreeSet<Id> = commit.work_ids().collect();
         for id in ids {
-            match_entry(&mut matches, &id, items.as_ref(), &closed)
+            match_entry(&mut matches, &id, &states)
                 .reasons
                 .push(Reason::Commit(commit.clone()));
         }
@@ -138,17 +124,10 @@ pub fn build(
 fn match_entry<'a>(
     matches: &'a mut BTreeMap<Id, Match>,
     id: &Id,
-    items: Option<&Items>,
-    closed: &BTreeMap<Id, ClosedItem>,
+    states: &States<'_>,
 ) -> &'a mut Match {
     matches.entry(id.clone()).or_insert_with(|| {
-        let (status, item) = match crate::show::local_item(items, id) {
-            Some((status, item)) => (status, Some(item)),
-            None => match closed.get(id) {
-                Some(closed) => (Status::Done, Some(closed.item.clone())),
-                None => (Status::Unknown, None),
-            },
-        };
+        let (status, item) = states.resolve(id);
         Match {
             id: id.clone(),
             status,

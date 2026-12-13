@@ -365,6 +365,84 @@ impl Workspace {
         Ok(item)
     }
 
+    /// Omitted fields keep their parsed values. Empty owners or description
+    /// clear the corresponding field.
+    pub fn edit_item(
+        &self,
+        id: &Id,
+        title: Option<&str>,
+        owners: Option<&[String]>,
+        description: Option<&str>,
+    ) -> Result<Item> {
+        if title.is_none() && owners.is_none() && description.is_none() {
+            return Err(Error::invalid(
+                "specify a title, owners or description to edit",
+            ));
+        }
+        let (_, original) = self.open_item(id, "editing")?;
+        let mut edited = Item::new(
+            id.clone(),
+            title.unwrap_or(&original.title),
+            owners.unwrap_or(&original.owners),
+            description,
+        )?;
+        // Item::new normalizes user input, including repeated spaces.
+        if title.is_none() {
+            edited.title.clone_from(&original.title);
+        }
+        if description.is_none() {
+            edited.description.clone_from(&original.description);
+        }
+        if parse_item_file(&edited.to_line()).as_ref() != Ok(&edited) {
+            return Err(Error::invalid(
+                "the edited title is ambiguous, specify a new title",
+            ));
+        }
+
+        let _guard = self.lock_item(id)?;
+        let path = self.item_path(id);
+        let changed = || {
+            Error::invalid(format!(
+                "{FILE_NAME}/{id} changed during editing, review the file and retry"
+            ))
+        };
+        let current = fs::read_to_string(&path).map_err(|err| Error::io(&path, err))?;
+        if parse_item_file(&current).as_ref() != Ok(&original) {
+            return Err(changed());
+        }
+        atomic::replace_if_unchanged(&path, Some(current.as_bytes()), &edited.file_bytes())
+            .map_err(|err| match err {
+                atomic::ReplaceError::Changed => changed(),
+                atomic::ReplaceError::Io(err) => Error::io(&path, err),
+            })?;
+        Ok(edited)
+    }
+
+    // Both edit and done check the item again under this lock. Otherwise one
+    // process could delete the file while the other was replacing it.
+    fn lock_item(&self, id: &Id) -> Result<tempfile::NamedTempFile> {
+        let dir = self.items_path();
+        if !fs::symlink_metadata(&dir)
+            .map_err(|err| Error::io(&dir, err))?
+            .is_dir()
+        {
+            return Err(Error::invalid(format!(
+                "{FILE_NAME} must be a regular directory"
+            )));
+        }
+        let lock = format!(".{id}.edit.lock");
+        tempfile::Builder::new()
+            .prefix(&lock)
+            .rand_bytes(0)
+            .tempfile_in(&dir)
+            .map_err(|err| match err.kind() {
+                io::ErrorKind::AlreadyExists => Error::invalid(format!(
+                    "{id} is locked, remove {FILE_NAME}/{lock} only if no edit or done is running"
+                )),
+                _ => Error::io(dir.join(&lock), err),
+            })
+    }
+
     /// Deletes an open item's file. Refuses while anchors still point to it,
     /// when the scan could not read every file, and when HEAD does not record
     /// the item's current text. The last guard keeps a title or description
@@ -381,12 +459,12 @@ impl Workspace {
         self.close_item_with(&ShellGit::new(self.root()), id, true)
     }
 
-    fn close_item_with(&self, git: &dyn Git, id: &Id, discard: bool) -> Result<Closed> {
+    fn open_item(&self, id: &Id, action: &str) -> Result<(Items, Item)> {
         let items = self
             .writable_items()?
             .ok_or_else(|| Error::invalid(format!("{id} is not open in {FILE_NAME}")))?;
         let Some(stored) = items.get_stored(id) else {
-            return Err(missing_item(&items, id));
+            return Err(missing_item(&items, id, action));
         };
         let duplicates = items
             .stored()
@@ -397,15 +475,20 @@ impl Workspace {
                 "{id} appears in more than one file, run tonka lint and remove the duplicates"
             )));
         }
-        let file = stored.file.clone();
+        let file = &stored.file;
         let item = stored.item.clone();
         if file != id.as_str() {
             return Err(Error::invalid(format!(
                 "{id} is stored in {FILE_NAME}/{file}, but an item's file name must be its ID; \
-                 rename it before closing"
+                 rename it before {action}"
             )));
         }
 
+        Ok((items, item))
+    }
+
+    fn close_item_with(&self, git: &dyn Git, id: &Id, discard: bool) -> Result<Closed> {
+        let (items, item) = self.open_item(id, "closing")?;
         // Anchors and scan warnings come first: they explain what still ties
         // the item to the code, even when its file also has unsaved text.
         let scan = self.scan();
@@ -437,7 +520,7 @@ impl Workspace {
         }
 
         if !discard {
-            match git.show_file("HEAD", &format!("{FILE_NAME}/{file}"))? {
+            match git.show_file("HEAD", &format!("{FILE_NAME}/{id}"))? {
                 None => return Ok(Closed::Uncommitted { modified: false }),
                 Some(committed) if parse_item_file(&committed).as_ref() != Ok(&item) => {
                     return Ok(Closed::Uncommitted { modified: true });
@@ -448,6 +531,7 @@ impl Workspace {
 
         // A scan can take seconds. Don't discard an edit made during the scan,
         // even if the caller agreed to discard the original text.
+        let _guard = self.lock_item(id)?;
         let path = self.item_path(id);
         let current = fs::read_to_string(&path).map_err(|err| Error::io(&path, err))?;
         if parse_item_file(&current).as_ref() != Ok(&item) {
@@ -561,10 +645,10 @@ fn check_writable_header(header: &Header) -> Result<()> {
 /// The error for an ID that is not in any stored item. When `TONKA/<id>` is a
 /// real file, say whether it holds another ID or does not parse, so the fix is
 /// obvious instead of "not open".
-fn missing_item(items: &Items, id: &Id) -> Error {
+fn missing_item(items: &Items, id: &Id, action: &str) -> Error {
     if let Some(stored) = items.stored().find(|stored| stored.file == id.as_str()) {
         return Error::invalid(format!(
-            "{FILE_NAME}/{} contains {}, not {id}; fix the item ID or rename the file before closing",
+            "{FILE_NAME}/{} contains {}, not {id}; fix the item ID or rename the file before {action}",
             stored.file, stored.item.id
         ));
     }

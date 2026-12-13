@@ -98,6 +98,19 @@ With `--json`, the same command returns the restored item:
 
 The command exits 2 if Git history is unavailable, the closure is unknown or pending, or the item is already open. It never replaces an existing path. To undo a pending deletion, restore the item from `HEAD` instead.
 
+### Edit an open item
+
+```text
+$ tonka edit auth-7f3k --title "Passkey login" --owner ana --owner nil
+auth-7f3k edited
+$ tonka edit auth-7f3k --desc "Keep one key per device" --json
+{"schema":1,"id":"auth-7f3k","status":"open","title":"Passkey login","owners":["ana","nil"],"description":"Keep one key per device"}
+```
+
+Omitted fields keep their values. `--owner` replaces the owner list, so repeat it for every owner you want to keep. Use `--clear-owners` or `--clear-desc` to remove a field. Commit the edited file before closing the item.
+
+`edit` also works in a `TONKA/` workspace outside Git. It exits 2 on missing or ambiguous input, a closed item or a conflicting change. If another writer changed the file, read it again before retrying.
+
 ### Why was this line written?
 
 `why` and `near` take paths relative to the repository root, even from a subfolder. You can paste a path from `show` into either command. `why` needs an existing file and a line number. `near` can also find commits for a deleted file. An explicit `adopt` path starts at the current directory instead.

@@ -6,6 +6,11 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      draft_release:
+        description: Prepare a draft GitHub release after all checks pass (version tags only)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -30,6 +35,15 @@ jobs:
       - run: cargo test --locked --workspace
       # tonka tracks its own development, so its own lint must pass.
       - run: cargo run --locked --quiet -p tonka -- lint --format github
+      - name: Check the live example in the README
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          line=$(sed -n 's/^\$ tonka why \(crates\/tonka-core\/src\/adopt.rs:[0-9]*\)$/\1/p' README.md)
+          test -n "$line"
+          result=$(cargo run --locked --quiet -p tonka -- why "$line")
+          [[ "$result" == "cli-y49w  "* ]]
+          grep -Fx -- "$result" README.md
       - name: Check the pull request against its actual base
         if: github.event_name == 'pull_request'
         env:
@@ -140,7 +154,14 @@ jobs:
         if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
         run: |
           cargo build --locked --release -p tonka
-          python3 .github/measure-cli.py target/release/tonka
+          python3 scripts/measure-cli.py target/release/tonka
           for commits in 50000 100000; do
             cargo run --locked --release --quiet -p tonka-core --example history -- --items 2500 --commits "$commits"
           done
+
+  draft:
+    if: github.event_name == 'workflow_dispatch' && inputs.draft_release && github.ref_type == 'tag'
+    needs: [test, native, extra-architectures, msrv, web, perf]
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release.yml

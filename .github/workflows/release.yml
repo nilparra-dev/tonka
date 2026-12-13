@@ -1,0 +1,40 @@
+name: Prepare a draft release
+
+on:
+  workflow_call:
+
+permissions:
+  contents: write
+
+jobs:
+  draft:
+    if: github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    concurrency: draft-${{ github.ref }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: tonka-*
+          merge-multiple: true
+          path: dist
+      - name: Attach the six tested archives and their checksums
+        working-directory: dist
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          files=()
+          for arch in x86_64 aarch64; do
+            for os in unknown-linux-gnu apple-darwin pc-windows-msvc; do
+              archive="tonka-$version-$arch-$os.tar.gz"
+              sha256sum --check "$archive.sha256"
+              files+=("$archive" "$archive.sha256")
+            done
+          done
+          flags=(--draft --verify-tag --generate-notes --title "Tonka $version")
+          if [[ "$version" == *-* ]]; then
+            flags+=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" "${flags[@]}" "${files[@]}"

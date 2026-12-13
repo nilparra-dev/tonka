@@ -1,6 +1,6 @@
 [package]
 name = "tonka"
-description = "Track work where it lives in the code."
+description = "Track work with TODOs and Git."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -63,7 +63,7 @@ test("reduced motion starts still and allows inspection before opting into playb
 });
 
 test("highlighted examples read left to right without overlapping or clipping", async ({ page }) => {
-  for (const path of ["/docs/install/", "/docs/commands/", "/docs/migration/"]) {
+  for (const path of ["/docs/", "/docs/install/", "/docs/examples/", "/docs/commands/", "/docs/migration/"]) {
     await page.goto(path);
     await page.evaluate(() => document.fonts.ready);
     const blocks = page.locator("article pre");
@@ -89,7 +89,7 @@ test("highlighted examples read left to right without overlapping or clipping", 
 });
 
 test("navigation, metadata, local links and the missing page work in the static build", async ({ page, request }) => {
-  for (const path of ["/", "/docs/", "/docs/commands/", "/docs/install/", "/docs/migration/"]) {
+  for (const path of ["/", "/docs/", "/docs/commands/", "/docs/install/", "/docs/migration/", "/docs/examples/", "/docs/comparison/"]) {
     const response = await page.goto(path);
     expect(response?.status()).toBe(200);
     const canonical = await page.locator('link[rel="canonical"]').getAttribute("href");

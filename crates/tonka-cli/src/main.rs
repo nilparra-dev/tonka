@@ -35,7 +35,7 @@ const EXIT_ERROR: u8 = 2;
     name = "tonka",
     version,
     long_version = env!("TONKA_LONG_VERSION"),
-    about = "Track work where it lives in the code.",
+    about,
     disable_help_subcommand = true
 )]
 struct Cli {

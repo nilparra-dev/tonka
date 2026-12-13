@@ -1,4 +1,4 @@
-//! Merge tests with real git (quality attribute 2 in DESIGN.md). Two branches
+//! Merge tests with real git (quality attribute 2 in docs/design.md). Two branches
 //! that add or close different items must merge cleanly, including adjacent
 //! items. Two branches that change the same item must conflict, never lose
 //! data silently.

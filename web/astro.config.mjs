@@ -5,7 +5,12 @@ export default defineConfig({
   devToolbar: { enabled: false },
   vite: {
     server: {
-      fs: { allow: [".", "../brand", "../docs/commands.md", "../docs/install.md", "../docs/migration.md"] },
+      fs: {
+        allow: [
+          ".", "../brand", "../docs/commands.md", "../docs/comparison.md",
+          "../docs/examples.md", "../docs/install.md", "../docs/migration.md", "../docs/quickstart.md",
+        ],
+      },
     },
   },
 });

@@ -38,6 +38,7 @@ pub fn doctor(
             "schema": SCHEMA,
             "binary": binary,
             "version": version,
+            "revision": option_env!("TONKA_REVISION"),
             "root": root,
             "git": {"version": report.git_version, "repository": report.repository},
             "shallow": report.shallow,

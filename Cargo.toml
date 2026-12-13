@@ -3,13 +3,17 @@ resolver = "3"
 members = ["crates/tonka-core", "crates/tonka-cli"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.0-rc.1"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT"
+repository = "https://github.com/nilparra-dev/tonka"
+readme = "README.md"
+keywords = ["git", "todo", "cli", "issue-tracker"]
+categories = ["command-line-utilities", "development-tools"]
 
 [workspace.dependencies]
-tonka-core = { path = "crates/tonka-core", version = "0.1.0" }
+tonka-core = { path = "crates/tonka-core", version = "=0.1.0-rc.1" }
 clap = { version = "4", features = ["derive"] }
 grep-regex = "0.1"
 grep-searcher = "0.1"

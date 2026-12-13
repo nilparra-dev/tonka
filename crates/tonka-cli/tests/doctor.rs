@@ -161,6 +161,17 @@ fn healthy_without_an_optional_hook() {
     let doc = report(&repo, 0);
     assert_eq!(doc["schema"], 1);
     assert_eq!(doc["version"], env!("CARGO_PKG_VERSION"));
+    let short = format!("tonka {}", env!("CARGO_PKG_VERSION"));
+    assert_eq!(repo.tonka(&["-V"]).stdout.trim(), short);
+    let detailed = match doc.get("revision").unwrap() {
+        Value::String(sha) => {
+            assert!(matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_hexdigit()));
+            format!("{short} ({sha})")
+        }
+        Value::Null => short,
+        other => panic!("unexpected revision: {other}"),
+    };
+    assert_eq!(repo.tonka(&["--version"]).stdout.trim(), detailed);
     assert_eq!(
         Path::new(doc["binary"].as_str().unwrap())
             .canonicalize()

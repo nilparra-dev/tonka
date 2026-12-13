@@ -34,6 +34,7 @@ const EXIT_ERROR: u8 = 2;
 #[command(
     name = "tonka",
     version,
+    long_version = env!("TONKA_LONG_VERSION"),
     about = "Track work where it lives in the code.",
     disable_help_subcommand = true
 )]

@@ -173,6 +173,32 @@ impl ItemsHistory {
         self.closures_for(|candidate| candidate == id).remove(id)
     }
 
+    /// The caller has checked that the path is absent at HEAD. Read complete
+    /// blobs: an edit patch can contain one valid line from a broken file.
+    pub(crate) fn reopen_candidate(&self, git: &dyn Git, id: &Id) -> Result<Option<Item>> {
+        let path = item_path(id);
+        if self.changes.is_empty() {
+            return Ok(self.closed_item(id).map(|closed| closed.item));
+        }
+        // Skip the deletion itself. If the previous version was broken,
+        // continue back to the last complete item with this ID.
+        for change in self
+            .changes
+            .iter()
+            .filter(|change| change.path == path)
+            .skip(1)
+        {
+            if let Some(bytes) = git.show_file_bytes(&change.hash, &path)?
+                && let Ok(text) = std::str::from_utf8(&bytes)
+                && let Ok(item) = parse_item_file(text)
+                && &item.id == id
+            {
+                return Ok(Some(item));
+            }
+        }
+        Ok(None)
+    }
+
     /// Every ID that was ever added to the items directory or recorded in a
     /// `Work-Closed` trailer.
     pub fn ever_added(&self) -> HashSet<Id> {

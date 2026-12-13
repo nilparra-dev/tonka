@@ -19,6 +19,7 @@ tonka init                   create TONKA/ and add the work-tracking line to AGE
 tonka doctor                 check the binary, Git, TONKA/ and the commit-msg hook
 tonka new "title" [--area A] create an item and print its id
 tonka done <id>              close a committed item once all anchors are gone
+tonka reopen <id>            restore a committed closure with the same id
 tonka lint [--changed]       check anchors, TONKA/ and trailers; exit 1 on problems
 
 adopt paths resolve from the current folder; no path means the repo root.

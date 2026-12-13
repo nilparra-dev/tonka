@@ -117,6 +117,7 @@ tonka init                   create TONKA/ and add the work-tracking line to AGE
 tonka doctor                 check the binary, Git, TONKA/ and the commit-msg hook
 tonka new \"title\" [--area A] create an item and print its id
 tonka done <id>              close a committed item once all anchors are gone
+tonka reopen <id>            restore a committed closure with the same id
 tonka lint [--changed]       check anchors, TONKA/ and trailers; exit 1 on problems
 
 adopt paths resolve from the current folder; no path means the repo root.
@@ -205,7 +206,7 @@ pub fn ls_open(items: &[OpenItem], limit: Option<usize>, as_json: bool) -> Strin
             json!({
                 "schema": SCHEMA,
                 "items": items.iter().map(|o| {
-                    let mut value = item_json(&o.item, "open");
+                    let mut value = with_item_fields(json!({}), &o.item, "open");
                     value["anchors"] = json!(o.anchors);
                     value
                 }).collect::<Vec<_>>(),
@@ -241,7 +242,7 @@ pub fn ls_done(items: &[ClosedItem], limit: Option<usize>, as_json: bool) -> Str
             json!({
                 "schema": SCHEMA,
                 "items": items.iter().map(|c| {
-                    let mut value = item_json(&c.item, "done");
+                    let mut value = with_item_fields(json!({}), &c.item, "done");
                     value["commit"] = json!(c.hash);
                     value
                 }).collect::<Vec<_>>(),
@@ -736,6 +737,13 @@ pub fn closure_trailers(items: &[Item], as_json: bool) -> String {
     out
 }
 
+pub fn open_item_change(item: &Item, action: &str, as_json: bool) -> String {
+    if as_json {
+        return to_line(with_item_fields(json!({ "schema": SCHEMA }), item, "open"));
+    }
+    format!("{} {action}\n", item.id)
+}
+
 pub fn done(item: &Item, as_json: bool) -> String {
     if as_json {
         return to_line(json!({ "schema": SCHEMA, "id": item.id.as_str(), "status": "done" }));
@@ -840,14 +848,13 @@ fn problems_json(problems: &[Problem]) -> Vec<Value> {
         .collect()
 }
 
-fn item_json(item: &Item, status: &str) -> Value {
-    json!({
-        "id": item.id.as_str(),
-        "status": status,
-        "title": item.title,
-        "owners": item.owners,
-        "description": item.description,
-    })
+fn with_item_fields(mut value: Value, item: &Item, status: &str) -> Value {
+    value["id"] = json!(item.id.as_str());
+    value["status"] = json!(status);
+    value["title"] = json!(item.title);
+    value["owners"] = json!(item.owners);
+    value["description"] = json!(item.description);
+    value
 }
 
 fn title_and_owners(item: &Item) -> String {

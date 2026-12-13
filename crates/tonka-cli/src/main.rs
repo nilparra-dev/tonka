@@ -79,6 +79,8 @@ enum Command {
         #[arg(long, value_name = "N")]
         limit: Option<usize>,
     },
+    /// Restore a committed closure under its original ID, including a squash.
+    Reopen { id: String },
     /// Show the description, anchors and commits of one item.
     Show {
         id: String,
@@ -269,6 +271,7 @@ fn run(cli: Cli) -> Result<ExitCode, Error> {
             Some("items closed in older commits may be missing from `ls --done`")
         }
         Command::Show { .. } => Some("older commits and a closed item's history may be missing"),
+        Command::Reopen { .. } => Some("the commit that closed this item may be missing"),
         Command::Why { .. } => Some("`git blame` and older `Work:` trailers may be missing"),
         Command::Review { .. } => {
             Some("items closed in older commits may be missing from the review")
@@ -337,6 +340,10 @@ fn run(cli: Cli) -> Result<ExitCode, Error> {
                 let open = list::open_items(items.as_ref(), &scan.anchors, area.as_deref());
                 emit(&output::ls_open(&open, limit, json))
             }
+        }
+        Command::Reopen { id } => {
+            let item = workspace.reopen_item(&git, &parse_id(&id)?)?;
+            emit(&output::open_item_change(&item, "reopened", json))
         }
         Command::Show {
             id,

@@ -67,6 +67,7 @@ enum Command {
         #[arg(long = "desc")]
         description: Option<String>,
     },
+    // TODO(items-fkbe): Change only the requested fields of an open item.
     /// List open items with their anchor count.
     Ls {
         /// Only items in this area.

@@ -1,0 +1,104 @@
+---
+import { repo } from "../project";
+import Site from "./Site.astro";
+
+interface Props {
+  title: string;
+  description: string;
+}
+
+const chapters = [
+  ["/docs/", "Quickstart"],
+  ["/docs/install/", "Installation"],
+  ["/docs/commands/", "Commands"],
+  ["/docs/migration/", "Migration"],
+];
+---
+
+<Site title={`${Astro.props.title} · Tonka`} description={Astro.props.description}>
+  <main class="manual">
+    <nav aria-label="Documentation">
+      {chapters.map(([path, name]) => (
+        <a href={path} aria-current={Astro.url.pathname === path ? "page" : undefined}>{name}</a>
+      ))}
+      <a href={`${repo}/blob/main/CONTRIBUTING.md`}>Contributing</a>
+    </nav>
+    <article><slot /></article>
+  </main>
+</Site>
+
+<style>
+  .manual {
+    display: grid;
+    grid-template-columns: minmax(11rem, 1fr) minmax(0, 48rem);
+    margin: 0 auto;
+    padding-block: clamp(3rem, 8vw, 8rem);
+    width: min(100%, 68rem);
+    align-content: start;
+    text-align: left;
+    gap: 4vw;
+  }
+  .manual nav {
+    position: sticky;
+    top: 2rem;
+    place-self: start;
+    flex-direction: column;
+    align-items: start;
+    gap: 0;
+    color: var(--tonka-secondary);
+    font-size: .94rem;
+  }
+  .manual [aria-current]::before { content: "("; }
+  .manual [aria-current]::after { content: ")"; }
+  .manual [aria-current] { font-weight: 540; gap: .2em; }
+  article {
+    width: 100%;
+    font-size: clamp(1rem, 1.3vw, 1.125rem);
+    line-height: var(--tonka-body-leading);
+    color: #bdbdbd;
+    overflow-wrap: anywhere;
+  }
+  article :global(:is(h1, h2, h3)) {
+    scroll-margin-top: 2rem;
+    color: var(--tonka-foreground);
+  }
+  article :global(h1) { font-size: clamp(2.5rem, 5vw, 4.5rem); margin-bottom: 1.5rem; }
+  article :global(h2) {
+    font-size: clamp(1.75rem, 3vw, 2.6rem);
+    letter-spacing: -.045em;
+    margin: 3rem 0 1rem;
+    padding-top: 2.5rem;
+    border-top: 1px solid var(--edge);
+  }
+  article :global(h3) { font: 400 1.4rem var(--tonka-mono); margin: 2.25rem 0 .5rem; }
+  article :global(a) {
+    display: inline;
+    color: var(--tonka-foreground);
+    text-decoration: underline;
+    text-underline-offset: .2em;
+    text-decoration-color: var(--tonka-code);
+  }
+  article :global(a:hover) { text-decoration-color: currentColor; }
+  article :global(code) { font-size: .9em; color: var(--tonka-foreground); }
+  article :global(pre) {
+    white-space: pre-wrap;
+    padding: 1.2rem;
+    border-left: 2px solid var(--tonka-code);
+    background: var(--surface) !important;
+    font: 400 .95rem/1.8 var(--tonka-mono);
+  }
+  article :global(pre code) { font-size: inherit; }
+  article :global(table) { width: 100%; border-collapse: collapse; font-size: .92em; }
+  article :global(:is(td, th)) {
+    vertical-align: top;
+    padding: .75rem .5rem;
+    border-bottom: 1px solid var(--edge);
+  }
+  article :global(:is(ul, ol)) { padding-inline-start: 1.3rem; }
+  article :global(li) { margin-block: .5rem; }
+  @media (max-width: 800px) {
+    .manual { grid-template-columns: minmax(0, 1fr); padding-block: 1.5rem 4rem; gap: 2rem; }
+    .manual nav { position: static; flex-direction: row; flex-wrap: wrap; column-gap: 1.2rem; }
+    article :global(pre) { font-size: .84rem; padding: .85rem; }
+  }
+</style>

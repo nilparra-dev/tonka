@@ -8,13 +8,19 @@ There is no database, server or index. The files and git history are the source 
 
 For a prebuilt candidate, follow the [Windows, Linux and macOS instructions](docs/install.md). The archives are CI artifacts. There is no public release or package manager install yet.
 
-From a checkout with Rust 1.88 or newer:
+With Git, Rust 1.88 or newer and read access to this repository:
+
+```sh
+cargo install --locked --git https://github.com/nilparra-dev/tonka
+```
+
+From a local checkout:
 
 ```text
 cargo install --locked --path crates/tonka-cli
 ```
 
-Install Git for history, blame and branch comparisons. See the [changelog](CHANGELOG.md) for this candidate.
+See the [command reference](docs/commands.md), [changelog](CHANGELOG.md) and [contributing guide](CONTRIBUTING.md).
 
 ### Check the installation
 
@@ -247,7 +253,7 @@ would adopt 1 item in 1 file
 - The comment syntax comes from the file's language: Rust, C-family, JavaScript and TypeScript, Go, Java, PHP, Python, Ruby, shell, YAML and TOML, SQL, CSS, Lua, HTML and Markdown, PowerShell and Make. A file in a format it does not read is skipped, and the run says how many and which; pass `--text` to scan every file as plain text, as earlier versions did.
 - Line endings and UTF-8/UTF-16 BOM encodings are preserved. A CRLF file stays CRLF, and a file without a final newline keeps it that way.
 - Each file is replaced through a temporary in the same folder, so a reader never sees a half-written file and a failed run puts back what it wrote. A file that someone edits after the rewrite is kept and named in the error: undoing it would throw that edit away, so review its anchors and run `tonka adopt` again.
-- Item files are written before the sources. If the process dies in between, the items exist without anchors: nothing is lost, and running `tonka adopt` again finishes the job. The order is deliberate, so a killed run never leaves an anchor pointing at a missing item.
+- Tonka writes item files before sources. If the process stops between writes, some new items may have no anchors. Match those IDs to the remaining comments before retrying or the next run will create duplicate items. See [interrupted writes](docs/commands.md#interrupted-writes).
 - `adopt` counts skipped binary files on stderr. Pass `--verbose` to list their paths. Decoding warnings still name the file. A read failure stops `--write` before it changes anything.
 - The preview reserves no IDs. `--write` scans again and can use different ID suffixes. If files or ignore rules change between runs, the set of matches can change too. Running it again leaves already adopted markers alone.
 - No commit is made. Review the diff and the new item files, then commit when ready.

@@ -10,7 +10,7 @@ Choose a successful run for the commit you want to test. Download `tonka-<target
 | Linux with glibc | `x86_64-unknown-linux-gnu` | `aarch64-unknown-linux-gnu` |
 | macOS | `x86_64-apple-darwin` | `aarch64-apple-darwin` |
 
-Pull requests and pushes to `main` build Windows x64, Linux x64 and macOS ARM64. Manual runs and version tags request all six targets. Check the install job for your target before using an archive. The checksum checks the download against that run. It does not authenticate the publisher.
+Pull requests and pushes to `main` build Windows x64, Linux x64 and macOS ARM64. Manual runs and version tags request all six targets. [Run 49049327739](https://github.com/nilparra-dev/tonka/actions/runs/49049327739) built and installed all six at `d480249`. Check the install job for your target when using a newer archive. The checksum checks the download against that run. It does not authenticate the publisher.
 
 ## Windows PowerShell
 

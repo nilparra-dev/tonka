@@ -1,51 +1,13 @@
 ---
-import logo from "../../../brand/logo/tonka-light.svg?url";
-import favicon from "../../../brand/icons/favicon.svg?url";
-import touchIcon from "../../../brand/icons/apple-touch-icon.png?url";
-import preview from "../../../brand/artwork/open-graph.png?url";
 import Demo from "../components/Demo.astro";
+import Site from "../components/Site.astro";
+import { install, repo, revision, source } from "../project";
 
-const project = "github.com/nilparra-dev/TONKA";
-const repo = `https://${project}`;
-const revision = "a9f8871f67866f6f6c28288dbe2c21d707960997";
-const source = `${repo}/blob/${revision}/crates/tonka-core/src/adopt.rs#L494`;
 const title = "Tonka · Work lives in code.";
 const description = "Track work with TODOs and Git. Tonka is a local CLI for developers and coding agents.";
 ---
 
-<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>{title}</title>
-    <meta name="description" content={description} />
-    <meta property="og:title" content={title} />
-    <meta property="og:description" content={description} />
-    <meta property="og:type" content="website" />
-    <meta property="og:image" content={Astro.site ? new URL(preview, Astro.site).href : preview} />
-    <meta name="twitter:card" content="summary_large_image" />
-    <link rel="icon" href={favicon} type="image/svg+xml" />
-    <link rel="apple-touch-icon" href={touchIcon} />
-    <link rel="preload" href="/fonts/inter-variable.woff2" as="font" type="font/woff2" crossorigin />
-    <style is:global>
-      @import "../styles.css";
-    </style>
-  </head>
-  <body>
-    <header>
-      <img class="brand" src={logo} width="112" height="24" alt="tonka" />
-      <nav aria-label="Main">
-        <a href={`${repo}#use`}>Docs</a>
-        <a href={repo}>
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-            <path d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.82-.26.82-.58v-2.23c-3.34.72-4.04-1.42-4.04-1.42-.55-1.39-1.34-1.76-1.34-1.76-1.1-.74.08-.73.08-.73 1.2.09 1.84 1.24 1.84 1.24 1.07 1.83 2.81 1.3 3.5.99.1-.78.42-1.3.76-1.6-2.66-.3-5.46-1.33-5.46-5.93 0-1.31.47-2.38 1.24-3.22-.12-.31-.54-1.53.12-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.29-1.55 3.3-1.23 3.3-1.23.66 1.65.24 2.87.12 3.18a4.63 4.63 0 0 1 1.24 3.22c0 4.61-2.8 5.62-5.48 5.92.43.37.82 1.1.82 2.22v3.3c0 .32.22.7.83.58A12 12 0 0 0 12 .3Z"/>
-          </svg>
-          GitHub
-        </a>
-      </nav>
-    </header>
-
+<Site {title} {description}>
     <main>
       <Demo />
       <div id="intro">
@@ -53,7 +15,7 @@ const description = "Track work with TODOs and Git. Tonka is a local CLI for dev
         <p>Track work with TODOs and Git.</p>
         <div class="install">
           <span aria-hidden="true">$</span>
-          <code id="command">cargo install --git https://<wbr /><span>{project}</span></code>
+          <code id="command">{install}</code>
           <button id="copy" aria-label="Copy install command" title="Copy install command" hidden>
             <svg width="19" height="19" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
               <g class="copy-icon">
@@ -69,6 +31,7 @@ const description = "Track work with TODOs and Git. Tonka is a local CLI for dev
 
       <section id="trace" aria-labelledby="question" hidden>
         <h2 id="question" tabindex="-1">Why this line?</h2>
+        <small>At commit 97fb8d1</small>
         <code>tonka why crates/tonka-core/src/adopt.rs:494</code>
         <p><a href={source} aria-label="View adopt.rs line 494 on GitHub">494</a> new_content.push_str(id.as_str());</p>
         <div class="history">
@@ -81,6 +44,13 @@ const description = "Track work with TODOs and Git. Tonka is a local CLI for dev
 
     <footer>
       <a href={`${repo}/blob/main/LICENSE`}>MIT License</a>
+      <a class="udyat-signature" href="https://udyat.dev/">
+        <svg aria-hidden="true" width="132" height="88" viewBox="0 0 132 88">
+          <path fill-rule="evenodd" d="M10 1H132L120 13H22ZM0 40 21 19H120L108 31H98L69 60H20ZM17 40 27 50H65L84 31H26ZM20 66H32V76L20 88ZM41 66H112V88H100V78H53Z" />
+          <path class="pupil" d="M40 31H56V50H40Z" />
+        </svg>
+        <span>© {new Date().getUTCFullYear()} <b>UDYAT</b> Corporation</span>
+      </a>
       <button id="why" aria-controls="trace" aria-expanded="false" hidden>
         <span class="hold">Hold <kbd>Space</kbd> to see why</span>
         <span class="tap">Trace a line</span>
@@ -103,5 +73,4 @@ const description = "Track work with TODOs and Git. Tonka is a local CLI for dev
       </div>
     </footer>
     <script src="../landing.ts"></script>
-  </body>
-</html>
+</Site>

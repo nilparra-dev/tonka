@@ -2,3 +2,5 @@
 /dist/
 /.astro/
 /.hallmark/
+/test-results/
+/playwright-report/

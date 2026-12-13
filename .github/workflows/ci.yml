@@ -78,6 +78,8 @@ jobs:
 
   web:
     runs-on: ubuntu-latest
+    env:
+      SITE_URL: ${{ vars.SITE_URL || 'https://tonka.udyat.dev' }}
     defaults:
       run:
         working-directory: web
@@ -91,6 +93,28 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm run build
+      - run: npx playwright install --with-deps chromium --only-shell
+      - run: npm run test:e2e
+      - uses: actions/upload-pages-artifact@v5
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.TONKA_PAGES == 'true'
+        with:
+          path: web/dist
+
+  deploy:
+    needs: web
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.TONKA_PAGES == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency: pages
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
 
   perf:
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'

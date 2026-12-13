@@ -1,0 +1,27 @@
+---
+import * as commands from "../../../../docs/commands.md";
+import * as install from "../../../../docs/install.md";
+import * as migration from "../../../../docs/migration.md";
+import Manual from "../../components/Manual.astro";
+import { repo } from "../../project";
+
+export function getStaticPaths() {
+  return [
+    { params: { page: "commands" }, props: { doc: commands, title: "Command reference", description: "Tonka commands, paths, JSON output, exit codes and recovery." } },
+    { params: { page: "install" }, props: { doc: install, title: "Installation", description: "Verify, install and update a Tonka candidate on Windows, Linux or macOS." } },
+    { params: { page: "migration" }, props: { doc: migration, title: "Migration", description: "Move a single TONKA file to one file per item without changing IDs." } },
+  ];
+}
+
+const { doc, title, description } = Astro.props;
+// The same Markdown files link to siblings on GitHub and to routes on the site.
+const content = (await doc.compiledContent())
+  .replaceAll('href="install.md"', 'href="/docs/install/"')
+  .replaceAll('href="migration.md"', 'href="/docs/migration/"')
+  .replaceAll('href="adr/', `href="${repo}/blob/main/docs/adr/`)
+  .replaceAll('href="../', `href="${repo}/blob/main/`);
+---
+
+<Manual {title} {description}>
+  <Fragment set:html={content} />
+</Manual>

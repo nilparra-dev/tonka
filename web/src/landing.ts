@@ -1,5 +1,6 @@
-import { createStory } from "./story";
+import { reduced } from "./flight";
 import { createSound } from "./sound";
+import { createStory } from "./story";
 
 function byId(id: string) {
   const element = document.getElementById(id);
@@ -43,7 +44,7 @@ const intro = byId("intro");
 const advance = createStory(sound);
 let previous: number | undefined;
 let frame = 0;
-let paused = false;
+let paused = reduced.matches;
 let inspection: "closed" | "held" | "pinned" = "closed";
 
 function tick(now: number) {
@@ -74,6 +75,12 @@ function updatePlayback() {
 pause.addEventListener("click", () => {
   paused = !paused;
   updatePlayback();
+});
+reduced.addEventListener("change", () => {
+  if (reduced.matches) {
+    paused = true;
+    updatePlayback();
+  }
 });
 why.hidden = false;
 why.addEventListener("click", () => {
@@ -108,5 +115,8 @@ window.addEventListener("keyup", (event) => {
   if (event.code === "Space") release();
 });
 window.addEventListener("blur", release);
-document.addEventListener("visibilitychange", updatePlayback);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && inspection === "held") inspection = "closed";
+  updatePlayback();
+});
 updatePlayback();

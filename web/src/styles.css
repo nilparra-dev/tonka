@@ -1,16 +1,3 @@
-/* Hallmark · shape: single screen · genre: modern-minimal · theme: brand
- * paper: oklch(0% 0 0) · accent: oklch(100% 0 0) · display: Inter Variable · body: Inter Variable · hero: centred · nav: edges · footer: playback · signature: Glance types the ID that links two TODOs
- * axes: dark/grotesk-sans/neutral · posture: poster · surface: absolute · contrast: pass · fold: pass · v2.0.0 */
-/* Hallmark · pre-emit critique: P5 H4 E4 S5 R4 V4 · weakest: H, the code could obscure the heading so snippets stay outside the central reading area. */
-/* Hallmark · waive 7b · surface: absolute · The brand requires pure black behind the animated Tonka logo. */
-/* Hallmark · waive 44c · poster · The code, headline and Glance share one screen without a second section. */
-/* Hallmark · waive 59 · single screen · The 11px gap is inside the logo and headline group. */
-/* Hallmark · waive 77 · one line and an action · The only band under Glance is the headline and install command. */
-/* Hallmark · waive 80 · project logo · Glance is Tonka's approved SVG mark. */
-/* Hallmark · dismissed 49 · The three mutually exclusive labels have nowrap on #why. */
-/* Hallmark · dismissed F1 · Git commands need straight shell quotes. */
-/* Hallmark · hero-review: fix · 4 findings · 3 resolved, 1 retained (approved headline and subtitle)
- * finish-review: subagent · 2 findings · 2 resolved · gap: none */
 @import "../../brand/tokens.css";
 
 @font-face {
@@ -33,9 +20,14 @@
   --edge: #303030;
   --flush-light: #ff876f;
   --flush-deep: #ff4646;
+  --udyat-blue: #2f6bff;
+  --udyat-copy: #acacac;
   --quiet: var(--tonka-decoration);
   --clear: transparent;
   --gutter: clamp(1.25rem, 5.5vw, 6.25rem);
+  --page-padding: clamp(12px, 2.8vh, 32px);
+  --signature-height: clamp(48px, 18vh - 34px, 88px);
+  --footer-edge: calc(var(--page-padding) + var(--signature-height));
   --turn: cubic-bezier(.22, 1, .36, 1);
 }
 
@@ -48,7 +40,7 @@ body {
   max-width: 1680px;
   min-height: 100vh;
   min-height: 100dvh;
-  padding: clamp(12px, 2.8vh, 32px) var(--gutter);
+  padding: var(--page-padding) var(--gutter);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto 1fr auto;
@@ -76,7 +68,7 @@ button, a {
 }
 button { min-width: 44px; }
 button[aria-disabled="true"] { cursor: progress; opacity: .7; }
-button:hover, a:hover { color: var(--tonka-focus); }
+button:hover, a:hover, a[aria-current="page"] { color: var(--tonka-focus); }
 button:active, a:active { opacity: .7; }
 :focus-visible { outline: 2px solid var(--tonka-focus); outline-offset: 4px; }
 header, nav, footer { display: flex; align-items: center; }
@@ -92,11 +84,34 @@ footer {
   grid-template-columns: 1fr auto 1fr;
   font-size: .84rem;
 }
-footer a { justify-self: start; }
-.controls { grid-column: 3; display: flex; justify-self: end; margin-right: -12px; }
+footer a:first-child { justify-self: start; }
+.controls { grid-area: 1 / 3; display: flex; justify-self: end; margin-right: -12px; }
 [data-paused] #pause, #sound[aria-pressed="true"] { color: var(--tonka-foreground); }
 #sound[aria-pressed="false"] .audible, #sound[aria-pressed="true"] .muted { display: none; }
-#why { grid-column: 2; white-space: nowrap; }
+#why { grid-area: 1 / 3; justify-self: end; margin-right: 96px; white-space: nowrap; }
+
+.udyat-signature {
+  display: inline-grid;
+  grid-column: 2;
+  place-items: center;
+  justify-self: center;
+  color: var(--udyat-copy);
+  font-size: clamp(.875rem, 4.3vw, 1rem);
+  line-height: 1.25;
+  text-align: center;
+}
+.udyat-signature > * { grid-area: 1 / 1; }
+.udyat-signature svg {
+  height: var(--signature-height);
+  width: auto;
+  fill: var(--tonka-focus);
+  opacity: .12;
+  transition: opacity 280ms ease;
+}
+.udyat-signature .pupil { transition: fill 280ms ease; }
+.udyat-signature b { color: var(--tonka-focus); font-weight: 560; }
+.udyat-signature:is(:hover, :focus-visible) svg { opacity: .175; }
+.udyat-signature:is(:hover, :focus-visible) .pupil { fill: var(--udyat-blue); }
 kbd {
   padding: 4px 12px;
   margin-inline: 4px;
@@ -174,7 +189,6 @@ code, .field, #trace p {
   overflow-wrap: anywhere;
   user-select: all;
 }
-#command span { display: inline-block; max-width: 100%; }
 #copy { border-radius: 6px; }
 #copy:hover { background: var(--tonka-decoration); }
 .check, .copied .copy-icon { display: none; }
@@ -210,10 +224,10 @@ code, .field, #trace p {
   mask-image: linear-gradient(to right, var(--tonka-background) 68%, var(--clear));
 }
 .core { left: 3%; top: 14%; }
-.cli { right: 0; bottom: 12%; width: 27%; }
+.cli { right: 0; bottom: max(12%, var(--footer-edge)); }
 .filename { color: var(--tonka-code); margin: 0 0 4px 5ch; }
 .git { right: var(--gutter); top: 20%; color: var(--tonka-code); }
-.output { left: var(--gutter); bottom: 14%; color: var(--tonka-code); }
+.output { left: var(--gutter); bottom: max(14%, var(--footer-edge)); color: var(--tonka-code); }
 .field b { font-weight: 400; color: var(--tonka-focus); }
 .field .active { color: var(--tonka-code); }
 .line { display: inline-grid; vertical-align: top; }
@@ -299,6 +313,7 @@ code, .field, #trace p {
 }
 [data-inspecting] .glance img { width: 20%; }
 #trace { color: var(--tonka-secondary); overflow-wrap: anywhere; }
+#trace small { display: block; margin-bottom: 4px; }
 #trace h2 { font-size: clamp(2rem, 5vw, 4rem); color: var(--tonka-foreground); margin-bottom: 24px; }
 #trace p { color: var(--tonka-focus); font-size: clamp(.78rem, 1.8vw, 1.35rem); margin: 8px 0 24px; }
 #trace strong, #trace a { font: 400 1em var(--tonka-mono); color: var(--tonka-foreground); }
@@ -319,28 +334,28 @@ code, .field, #trace p {
 
 @media (max-width: 1100px), (max-height: 760px) {
   .core { top: 12%; left: 2%; }
-  .cli { bottom: 11%; width: 29%; }
   .snippet > div:nth-child(2), .snippet > div:last-child { display: none; }
   .snippet i { display: none; }
   .filename { margin-left: 4ch; }
   .cli .filename { margin-left: 8ch; }
-  .output { bottom: 12%; }
   .git { top: 17%; }
   .glance { width: min(46vw, 69vh); margin-top: -1.5rem; }
 }
 @media (width > 1080px) and (height > 700px) {
-  [data-layout]:not([data-layout="open"]) .git { top: auto; bottom: 14%; }
+  /* Keep the lower-right filename clear of the install command. */
+  .cli, [data-layout="stamp"] .core { width: min(23%, 50% - 19.75rem); }
+  [data-layout]:not([data-layout="open"]) .git { top: auto; bottom: max(14%, var(--footer-edge)); }
   [data-layout]:not([data-layout="open"]) .cli { bottom: auto; }
   [data-layout="split"] .core { left: auto; top: 11%; right: 2%; }
   [data-layout="split"] .cli { left: 6%; top: 19%; }
   [data-layout="near"] .core { top: 18%; left: 5%; }
   [data-layout="near"] .cli { top: 12%; right: 4%; width: 30%; }
-  [data-layout="near"] .output { left: 3%; bottom: 11%; }
+  [data-layout="near"] .output { left: 3%; bottom: max(11%, var(--footer-edge)); }
   [data-layout="review"] .core { left: auto; right: 3%; top: 17%; }
   :is([data-layout="review"], [data-layout="stamp"]) .cli {
     left: 2%; top: 12%; width: 31%; animation-name: unfold;
   }
-  [data-layout="stamp"] .core { left: auto; top: auto; bottom: 10%; right: 1%; }
+  [data-layout="stamp"] .core { left: auto; top: auto; bottom: max(10%, var(--footer-edge)); right: 1%; }
   [data-layout="stamp"] .story .git { top: 17%; bottom: auto; right: 9%; }
   :is(#near, #review) .line { font-size: .94em; }
   [data-walking] :is(#near .cli, #review .core) i { opacity: 0; }
@@ -364,13 +379,26 @@ code, .field, #trace p {
   #review .git { left: min(38vw, 100% - 32ch); top: 12%; }
   [data-inspecting] .field { opacity: 0; }
   .snippet > div:nth-child(3), .snippet > div:nth-last-child(2) { display: none; }
-  .output { left: var(--gutter); bottom: 11%; }
   .glance { width: min(94vw, 56vh); margin-top: 0; }
   .actor { width: 112%; margin-left: -6%; }
   .install { padding-left: 12px; gap: 8px; }
   #command { font-size: .8125rem; }
   .install > span:first-child { display: none; }
   #trace { font-size: .9rem; }
+}
+@media (max-width: 960px) {
+  .udyat-signature { grid-area: 2 / 1 / 3 / -1; margin-top: 12px; }
+  #why { grid-column: 2; justify-self: center; margin-right: 0; }
+  /* Leave 12px on either side of the 44px playback row. */
+  .output { bottom: calc(var(--footer-edge) + 68px); }
+}
+@media (max-width: 960px) and (520px < height <= 740px) {
+  /* Leave room for a third line of output above the two-row footer. */
+  :root:not([data-inspecting]) main { padding-bottom: 4rem; }
+  main:has(#feedback:not(:empty)) .output { visibility: hidden; }
+}
+@media (max-width: 700px) {
+  #command { max-width: 38ch; text-wrap: balance; }
 }
 @media (max-width: 600px), (pointer: coarse) {
   .hold { display: none; }
@@ -383,16 +411,16 @@ code, .field, #trace p {
   .field { font-size: .73rem; }
   .field .snippet { top: 12%; }
   .field .cli, #review .core { left: min(26vw, 100% - 44ch); }
-  .output { bottom: 13%; white-space: pre-wrap; max-width: 88vw; overflow-wrap: anywhere; }
+  .output { white-space: pre-wrap; max-width: 88vw; overflow-wrap: anywhere; }
   #intro p { margin-top: 12px; }
   .install { max-width: 23rem; width: 100%; justify-content: space-between; gap: 4px; padding-right: 4px; }
-  #command { min-width: 0; font-size: clamp(.75rem, 3.75vw, .875rem); }
+  #command { min-width: 0; font-size: clamp(.75rem, 3.1vw, .875rem); }
 }
 @media (max-height: 690px) {
   .field .snippet > div:not(.active) { display: none; }
   .field .snippet { top: 14%; }
   .field .git, #review .git, .field .snippet { top: max(64px, 13vh); }
-  .output { bottom: 12%; line-height: 1.4; }
+  .output { line-height: 1.4; }
   .glance { width: min(54vh, 88vw); }
   [data-inspecting] .glance { width: 30vh; }
   #trace h2 { margin-bottom: 12px; }
@@ -406,16 +434,17 @@ code, .field, #trace p {
 @media (max-height: 600px) {
   #intro p, .install { margin-top: 12px; }
   .glance { width: 44vh; }
+  [data-inspecting] .glance { display: none; }
 }
 @media (max-height: 520px) {
   .field { display: none; }
   .glance { width: 32vh; }
   main { padding-block: 0; }
   #intro p, .install { margin-top: 8px; }
-  [data-inspecting] .glance { display: none; }
   #trace h2, #trace p { margin: 0; }
   #trace h2 { font-size: 1.5rem; }
   .history { grid-template-columns: auto auto; }
+  .history strong, #trace a { min-height: 32px; line-height: 32px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; }

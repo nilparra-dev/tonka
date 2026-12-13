@@ -1,6 +1,26 @@
-# Install a Tonka candidate
+# Install Tonka
 
-You need access to the repository's [CI runs](https://github.com/nilparra-dev/tonka/actions/workflows/ci.yml). There is no public download yet. For a source build, see the [README](../README.md#install).
+The first release candidate is in testing. You can build it with Cargo or download an archive from CI. Both options need read access to the repository.
+
+## From source
+
+With Git and Rust 1.88 or newer:
+
+```sh
+cargo install --locked --git https://github.com/nilparra-dev/tonka
+```
+
+To build the version in a local checkout instead, run this from its root:
+
+```sh
+cargo install --locked --path crates/tonka-cli
+```
+
+Check `tonka --version`, then try the [quickstart](quickstart.md).
+
+## Prebuilt candidates
+
+Open the repository's [CI runs](https://github.com/nilparra-dev/tonka/actions/workflows/ci.yml). These are test builds, not public releases.
 
 Choose a successful run for the commit you want to test. Download `tonka-<target>` from **Artifacts** and unzip it in an empty directory. It contains a `.tar.gz` and its `.sha256` file. Run the commands below in that directory. No Rust toolchain is needed. Install Git for repository history.
 
@@ -59,10 +79,50 @@ type -a tonka
 tonka --version
 ```
 
-## Check, update or remove
+## Check the installation
+
+`tonka -V` prints the package version. `tonka --version` also shows the source commit when available. Compare it with `cargo run --locked -p tonka -- --version` in a checkout. `tonka doctor` identifies the executable and the repository. In JSON, `revision` is the build commit, not the current repository's `HEAD`. It is `null` when the source has no revision information.
+
+```text
+$ tonka doctor
+binary: /usr/local/bin/tonka
+version: 0.1.0-rc.1
+root: /src/app
+git: git version 2.43.0
+repository: true
+shallow: false
+format: 2
+commit-msg: missing (/src/app/.git/hooks/commit-msg)
+$ tonka doctor --json
+{"schema":1,"binary":"/usr/local/bin/tonka","version":"0.1.0-rc.1","revision":null,"root":"/src/app","git":{"version":"git version 2.43.0","repository":true},"shallow":false,"format":"2","hook":{"path":"/src/app/.git/hooks/commit-msg","status":"missing"},"issues":[]}
+```
+
+`doctor` only reads the setup. It exits 0 when the checks pass and 1 when it finds problems, including missing Git, a shallow clone or a bad format header. Each issue includes a fix. Outside a Git repository, `shallow` and the hook path are `null`. Exit 2 means the check itself failed.
+
+The hook is optional. Its status is `missing`, `tonka`, `foreign`, `disabled` or `unavailable`. The path follows Git's `core.hooksPath` and linked worktrees.
+
+## For coding agents
+
+`tonka init` adds the work-tracking section to `AGENTS.md`. `tonka help agents` prints a short guide. OpenCode can load the [full workflow](../skills/tonka/SKILL.md) when the repository has a `TONKA/` directory. To install or update the skill, run the commands for your system from the extracted archive or the matching checkout. Back up any local edits to `SKILL.md` first.
+
+macOS and Linux:
+
+```sh
+mkdir -p ~/.config/opencode/skills/tonka
+cp skills/tonka/SKILL.md ~/.config/opencode/skills/tonka/
+```
+
+Windows PowerShell:
+
+```powershell
+New-Item -ItemType Directory -Force "$HOME\.config\opencode\skills\tonka" | Out-Null
+Copy-Item skills\tonka\SKILL.md "$HOME\.config\opencode\skills\tonka\"
+```
+
+## Update or remove
 
 Compare the commit in `tonka --version` with the run's commit. In a project, `tonka doctor` shows the executable path. A project without `TONKA/` reports a setup issue until you choose to run `tonka init`.
 
-Keep the previous archive for rollback. To update, close running copies of Tonka and repeat the steps in a fresh directory. To roll back, repeat them with the previous archive. [Update the optional skill](../README.md#for-coding-agents) from the same extracted directory.
+Keep the previous archive for rollback. To update, close running copies of Tonka and repeat the steps in a fresh directory. To roll back, repeat them with the previous archive. [Update the optional skill](#for-coding-agents) from the same extracted directory.
 
 To uninstall a prebuilt copy, remove only `tonka.exe` or `tonka` from your `.local/bin` directory. If you installed the skill, remove its `SKILL.md` too. A Cargo install uses `cargo uninstall tonka` instead. Leave the project's `TONKA/` directory in place.

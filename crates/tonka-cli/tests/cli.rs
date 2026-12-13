@@ -12,7 +12,7 @@ auth-7f3k  Passkey login  @nil  | Store WebAuthn credentials per user, fall back
 bill-2m9q  PDF invoices
 ";
 
-/// The example feature from DESIGN.md, with two commits that carry trailers.
+/// The example feature from docs/design.md, with two commits that carry trailers.
 fn passkey_repo() -> Repo {
     let repo = Repo::git_init();
     repo.write_items_text(ITEMS);

@@ -1,5 +1,4 @@
 # Paths the tonka scanner skips. They contain example anchors, not real work.
-/DESIGN.md
 /README.md
 /docs/
 /skills/

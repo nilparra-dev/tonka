@@ -1,5 +1,18 @@
 # Contributing to Tonka
 
+For a bug, [open an issue](https://github.com/nilparra-dev/tonka/issues/new/choose) with a small reproduction.
+For a security issue, [report it privately](.github/SECURITY.md).
+If a change affects the file format or CLI output, discuss it before writing a patch.
+
+## Where to start
+
+- [tonka-cli](crates/tonka-cli/) parses arguments, prints results and tests commands against real repositories.
+- [tonka-core](crates/tonka-core/) reads task files, scans source and follows Git history. See the [design](docs/design.md) and [decisions](docs/adr/).
+- [docs](docs/) contains the guides and command reference. The [website](web/) renders the same Markdown files as GitHub.
+- [scripts](scripts/) packages native binaries and measures the CLI. See the [release checks](docs/release.md).
+
+## Run locally
+
 Use a full Git clone and Rust 1.88 or newer with Cargo, rustfmt and Clippy. On Windows with MSVC, use a shell with the C++ build tools and Windows SDK available.
 
 Run the CLI from the checkout so you test your changes rather than another copy on `PATH`:
@@ -15,7 +28,7 @@ Below, `tonka` stands for `cargo run --locked --quiet -p tonka --` unless you're
 
 This repository already has `TONKA/`. Follow [AGENTS.md](AGENTS.md) and the [Tonka workflow](skills/tonka/SKILL.md).
 
-1. Check `tonka ls` and `tonka resume <id>` before starting. For new work, run `tonka new "Short title" --area cli` with the relevant area. Use the returned ID in a branch name like `<id>-topic`.
+1. Check `tonka ls` and `tonka resume <id>` before starting. For new work, run `tonka new "Short title" --area cli` with the relevant area. Use the returned ID in a branch name like `<id>-topic`. If you're contributing from a fork, push the branch there and open a PR against `main`.
 2. Commit `TONKA/<id>` with any `TODO(<id>): <step>` anchors next to the code. Use `tonka edit` for changes to the item. Remove each anchor as you finish its step.
 3. Once the item text is committed and no anchors remain, run `tonka done <id>`. Commit the deletion with the implementation. Until then the closure is pending.
 

@@ -1,8 +1,8 @@
-# tonka design
+# Tonka design
 
 This document describes `tonka`, a small tool for tracking work in any codebase, from a personal project to a large monorepo. People and coding agents use it the same way.
 
-Status: implemented through roadmap step 2, plus `tonka why`, `tonka review`, `tonka resume`, `tonka near`, `tonka adopt`, `tonka init` and the agent skill. Distribution is next. Decisions that are hard to reverse are recorded in [docs/adr/](docs/adr/).
+The first release candidate is in testing. See the [roadmap](#roadmap) for distribution plans and the [decision records](adr/) for the formats that other repositories depend on.
 
 ## Goals
 
@@ -72,7 +72,7 @@ flowchart LR
 - Data goes to stdout and messages to stderr. Exit codes are documented: 0 success, 1 lint found problems, 2 usage or environment error.
 - Agents find out from the section `tonka init` adds to `AGENTS.md`, or from the `tonka` skill. `tonka help agents` prints about fifteen lines of usage written for an agent, so the cost is only paid when the agent needs it.
 
-The text output and the JSON output are a contract with agents and scripts. See [ADR-0006](docs/adr/0006-output-contract.md).
+The text output and the JSON output are a contract with agents and scripts. See [ADR-0006](adr/0006-output-contract.md).
 
 What an agent sees:
 
@@ -111,7 +111,7 @@ A task with a place in the code lives in the comment itself:
 
 - The scanner respects `.gitignore` and `.ignore`, and skips the items directory. `.ignore` is the ripgrep convention, so excluding test fixtures needs no config file of our own.
 
-See [ADR-0002](docs/adr/0002-anchor-syntax.md).
+See [ADR-0002](adr/0002-anchor-syntax.md).
 
 #### No `@work` markers
 
@@ -146,7 +146,7 @@ TONKA/
 
 - `TONKA/README` starts with the format version, so the format can be migrated later.
 - One file per item, named by its ID. The file contains exactly one line: ID, title, optional `@owner`, optional description after ` | `. Anything longer than a line belongs in a PR or an ADR.
-- Different items are different paths. Two branches that add or close different items merge cleanly, including in PRs on GitHub, GitLab and Bitbucket. This replaced the first design, one sorted file, after adjacent closes and adjacent add/close pairs produced normal merge conflicts. See [ADR-0007](docs/adr/0007-one-file-per-item.md).
+- Different items are different paths. Two branches that add or close different items merge cleanly, including in PRs on GitHub, GitLab and Bitbucket. This replaced the first design, one sorted file, after adjacent closes and adjacent add/close pairs produced normal merge conflicts. See [ADR-0007](adr/0007-one-file-per-item.md).
 - `tonka done` deletes the file. Every item file is open work, so there is no status column. The history of closed items lives in git: the `Work:` trailer and the commit that deleted the file. `tonka show` and `tonka ls --done` read it from there.
 - `tonka lint` fails on duplicate IDs, file names that don't match their item, and files that don't parse.
 - There is no `.gitattributes` trick and no reliance on `merge=union`, which hosted PR merges ignore.
@@ -162,15 +162,15 @@ before creating, closing, or linking tracked work.
 
 That section is the per-project activation marker. The global agent instructions only need to say that a repository with `TONKA/` uses tonka and that the `tonka` skill has the workflow. `tonka init` is idempotent and preserves the rest of `AGENTS.md`.
 
-The skill lives in [skills/tonka/SKILL.md](skills/tonka/SKILL.md) and is installed once per machine. It covers the workflow (planning with anchors, branches and trailers, closing, checks) and sends the agent to `tonka help agents` for the commands, so it does not have to change with every release.
+The skill lives in [skills/tonka/SKILL.md](../skills/tonka/SKILL.md) and is installed once per machine. It covers the workflow (planning with anchors, branches and trailers, closing, checks) and sends the agent to `tonka help agents` for the commands, so it does not have to change with every release.
 
-See [ADR-0008](docs/adr/0008-agent-activation.md).
+See [ADR-0008](adr/0008-agent-activation.md).
 
 The directory is called `TONKA`, in capitals and without an extension, like `README` or `LICENSE`. It stays visible at the root, so people notice it in a repo listing and in PR diffs. `TODO` was ruled out because many repos already have one, and a hidden `.tonka` would be easy to miss.
 
 The one-line file is intentionally not a task file: no description block, no checklist, no per-item folder. The line is enough for `ls` and `show`; the plan stays in the code and the design stays in the PR or ADR.
 
-See [ADR-0007](docs/adr/0007-one-file-per-item.md).
+See [ADR-0007](adr/0007-one-file-per-item.md).
 
 ### 5. Commit trailers
 
@@ -188,7 +188,7 @@ Work: auth-7f3k
 
 An ordinary merge keeps the commits that created and closed an item. Git's default path simplification can hide both commits if the merged tree matches the first parent. Tonka uses `git log --full-history` for item paths. If a squash would drop the whole lifetime of an item, `tonka show <id> --trailers` exports the `Work:` and `Work-Closed:` trailers for the squash message.
 
-See [ADR-0005](docs/adr/0005-commit-trailer.md) and [ADR-0009](docs/adr/0009-squash-closures.md).
+See [ADR-0005](adr/0005-commit-trailer.md) and [ADR-0009](adr/0009-squash-closures.md).
 
 ### IDs
 
@@ -198,7 +198,7 @@ See [ADR-0005](docs/adr/0005-commit-trailer.md) and [ADR-0009](docs/adr/0009-squ
 - The prefix is lowercase letters and digits, starting with a letter, and usually matches a package or folder. It is only a hint and is never migrated. If the `auth` area is renamed to `identity`, old IDs keep their prefix.
 - IDs are easy to grep and don't clash with common words or issue numbers like `#123`.
 
-See [ADR-0003](docs/adr/0003-id-format.md).
+See [ADR-0003](adr/0003-id-format.md).
 
 ## Commands
 
@@ -272,7 +272,7 @@ It rewrites other people's code, so it is careful by default.
 - `tonka show` reads trailers from the latest 5,000 commits by default. `--all-history` removes that limit. The lookup for an individual closed item follows its file path back through all available history.
 - `tonka lint --changed` scans only the changed files unless an item disappeared, in which case it scans for anchors that just became orphaned.
 - The file benchmark checks the median of five warm runs after one warm-up. It measures core operations, including Git but excluding CLI startup and formatting. Windows allows 1.5x for Defender and filesystem overhead. Ubuntu CI uses the table as written. The lint stage breakdown comes from the median run.
-- The [release checks](docs/release.md) measure CLI startup, adoption, memory and long histories separately. Those measurements have correctness checks but no time limits.
+- The [release checks](release.md) measure CLI startup, adoption, memory and long histories separately. Those measurements have correctness checks but no time limits.
 
 ```text
 cargo run --locked --release -p tonka-core --example perf -- --files 10000
@@ -283,7 +283,7 @@ cargo run --locked --release -p tonka-core --example perf -- --files 100000
 
 ### Language
 
-Rust. See [ADR-0001](docs/adr/0001-rust.md). The ripgrep crates (`ignore`, `grep-searcher`, `grep-regex`) give us the hard parts of scanning for free, and the result is one small binary for Windows, Linux and macOS. Go was the fallback and is still the answer if Rust slows the MVP down more than the crates save.
+Rust. See [ADR-0001](adr/0001-rust.md). The ripgrep crates (`ignore`, `grep-searcher`, `grep-regex`) give us the hard parts of scanning for free, and the result is one small binary for Windows, Linux and macOS. Go was the fallback and is still the answer if Rust slows the MVP down more than the crates save.
 
 ### Structure
 
@@ -310,9 +310,9 @@ The repository tracks its own work in `TONKA/`. The benchmark item was closed wi
 
 ### Distribution
 
-The first candidate uses the existing native CI runners. A [packaging script](.github/package.sh) builds one archive and SHA-256 checksum per target. A second runner downloads and tests the archive without checking out the repository. Revisit `cargo-dist` when we need installers or package manager integration.
+The first candidate uses the existing native CI runners. A [packaging script](../scripts/package.sh) builds one archive and SHA-256 checksum per target. A second runner downloads and tests the archive without checking out the repository. Revisit `cargo-dist` when we need installers or package manager integration.
 
-Run `ci` manually to test the [full matrix](docs/install.md) without a tag. Pushing a `v*` tag runs the same checks and requires the tag to match the workspace version, for example `v0.1.0-rc.1`. Neither path publishes a release. To reproduce one archive locally, run `bash .github/package.sh x86_64-pc-windows-msvc` from the root with the native target for your machine. The files go in `target/dist/`.
+Run `ci` manually to test the [full matrix](install.md) without a tag. Pushing a `v*` tag runs the same checks and requires the tag to match the workspace version, for example `v0.1.0-rc.1`. Neither path publishes a release. To reproduce one archive locally, run `bash scripts/package.sh x86_64-pc-windows-msvc` from the root with the native target for your machine. The files go in `target/dist/`.
 
 Keep both crate versions and the exact `tonka-core` dependency in sync. Run `cargo package --workspace --locked` on stable Rust to verify both crates together. Before a public release, check the name and license, make sure the repository links work for readers and confirm the crate names again. Publish `tonka-core` first. Once the index lists it, verify and publish `tonka`, then test `cargo install --locked tonka --version 0.1.0-rc.1` outside the checkout with the published version. A prerelease needs an explicit version.
 
@@ -320,7 +320,7 @@ Homebrew, Scoop or winget and an npm wrapper are future options. The npm name `t
 
 ### Editor support
 
-[TODO Tree settings](CONTRIBUTING.md#todo-tree) highlight anchors in VS Code. An LSP for hover and go-to-definition on IDs can wait until people ask for it.
+[TODO Tree settings](../CONTRIBUTING.md#todo-tree) highlight anchors in VS Code. An LSP for hover and go-to-definition on IDs can wait until people ask for it.
 
 ## Alternatives considered
 
@@ -339,7 +339,7 @@ Homebrew, Scoop or winget and an npm wrapper are future options. The npm name `t
 
 1. **Walking skeleton.** Done. Items directory with a version header, anchor scanner, `new`, `show` and `lint`, running in the CI of the `tonka` repo.
 2. **Daily use.** Done. `ls`, `done`, trailers in `show`, `hook install`, `help agents`, `lint --changed` and `--format github`.
-3. **Adoption.** In progress. Native candidates include the agent skill. The website and [CI example for other projects](CONTRIBUTING.md#github-actions-for-other-repositories) cover the first task and pull request. Public releases, package managers and a pre-commit hook are still pending.
+3. **Adoption.** In progress. Native candidates include the agent skill. The website and [CI example for other projects](../CONTRIBUTING.md#github-actions-for-other-repositories) cover the first task and pull request. Public releases, package managers and a pre-commit hook are still pending.
 4. **Only if people ask.** A thin MCP wrapper, an LSP, sync with GitHub Issues, a scan cache.
 
 ## Open questions

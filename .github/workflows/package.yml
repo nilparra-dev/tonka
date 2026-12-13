@@ -26,7 +26,7 @@ jobs:
         env:
           TARGET: ${{ inputs.target }}
           TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
-        run: bash .github/package.sh "$TARGET" "$TAG"
+        run: bash scripts/package.sh "$TARGET" "$TAG"
       - uses: actions/upload-artifact@v7
         with:
           name: tonka-${{ inputs.target }}

@@ -1,6 +1,6 @@
 # Check a release candidate
 
-Run the [CI workflow](../.github/workflows/ci.yml) manually on the candidate branch **before tagging**. Record the full commit ID, version and run URL in the PR. A manual run builds artifacts for testing. It does not publish packages or deploy the website. If the commit changes, repeat the checks on the new commit.
+Run the [CI workflow](../.github/workflows/ci.yml) manually on the candidate branch **before tagging**. Leave `draft_release` off. Record the full commit ID, version and run URL in the PR. A manual run builds artifacts for testing. It does not publish packages or deploy the website. If the commit changes, repeat the checks on the new commit.
 
 ## Check the archives
 
@@ -11,7 +11,7 @@ Run the [CI workflow](../.github/workflows/ci.yml) manually on the candidate bra
 
 ## Reproduce the measurements
 
-Use a release build on an idle machine. Record the CPU, RAM, OS, Git and Rust versions. Keep the [file budgets](../DESIGN.md#performance-budget) separate from end-to-end CLI times. Do not compare a cold run to a warm median.
+Use a release build on an idle machine. Record the CPU, RAM, OS, Git and Rust versions. Keep the [file budgets](design.md#performance-budget) separate from end-to-end CLI times. Do not compare a cold run to a warm median.
 
 ```sh
 git rev-parse HEAD
@@ -23,7 +23,7 @@ cargo run --locked --release -p tonka-core --example history -- --items 2500
 cargo run --locked --release -p tonka-core --example history -- --items 2500 --commits 50000
 cargo run --locked --release -p tonka-core --example history -- --items 2500 --commits 100000
 cargo build --locked --release -p tonka
-python3 .github/measure-cli.py target/release/tonka
+python3 scripts/measure-cli.py target/release/tonka
 ```
 
 On Windows use `python` and `target/release/tonka.exe`. Run the same script with the previous binary for comparison. The script creates temporary Git repositories and checks results after each command. It reports the median of five warm runs, including startup and JSON output. On Linux it uses GNU `/usr/bin/time` to report the largest peak RSS of those runs, not the sum of concurrent processes.
@@ -69,4 +69,20 @@ The candidate took about 400 ms longer to preview all files than to preview one.
 
 Check the repository and documentation links without an authenticated session. Confirm the name, registry ownership, public access and [changelog](../CHANGELOG.md). Keep optional search, hook management, staged lint and package-manager integrations out of the announced feature set until tested.
 
-Only after approval, tag the verified commit with `v` followed by its exact Cargo version. Verify the tag workflow and use the matching archives and checksums, not artifacts from an earlier branch run. Publish `tonka-core` before `tonka`, since the CLI requires that exact version. Repeat installation and the [quickstart](../README.md) from each public channel before advertising it. Website activation is a [separate decision](../CONTRIBUTING.md#website-deployment).
+Review the repository history and past PRs before changing visibility. In GitHub settings, use [the repository card](../brand/artwork/github.png) as the social preview. Check the website and the private reporting link in the [security policy](../.github/SECURITY.md) before announcing either one.
+
+## Prepare a draft
+
+Only after approval, tag the verified commit with `v` followed by its exact Cargo version.
+A tag push runs CI without creating a release. To prepare a draft, run `ci.yml` manually **on that tag** with `draft_release` enabled. For example, for an existing `v0.1.0-rc.1` tag:
+
+```sh
+gh workflow run ci.yml --ref v0.1.0-rc.1 -f draft_release=true
+```
+
+The [draft job](../.github/workflows/release.yml) waits for the full matrix and uses only archives from that run.
+It attaches six archives and six SHA-256 files and marks prerelease versions accordingly.
+Review the generated notes against the changelog and verify the tag, checksums and download links before publishing manually.
+The workflow does not publish the draft or upload crates.
+
+Publish `tonka-core` before `tonka`, since the CLI requires that exact version. Repeat installation and the [quickstart](quickstart.md) from each public channel before advertising it. Website activation is a [separate decision](../CONTRIBUTING.md#website-deployment).

@@ -1,12 +1,18 @@
 ---
 import * as commands from "../../../../docs/commands.md";
+import * as comparison from "../../../../docs/comparison.md";
+import * as examples from "../../../../docs/examples.md";
 import * as install from "../../../../docs/install.md";
 import * as migration from "../../../../docs/migration.md";
+import * as quickstart from "../../../../docs/quickstart.md";
 import Manual from "../../components/Manual.astro";
 import { repo } from "../../project";
 
 export function getStaticPaths() {
   return [
+    { params: { page: undefined }, props: { doc: quickstart, title: "Quickstart", description: "Track a TODO in Git, close it and recover the reason for a line of code with tonka why." } },
+    { params: { page: "examples" }, props: { doc: examples, title: "Examples", description: "Track a feature, adopt existing TODOs and review a branch with Tonka." } },
+    { params: { page: "comparison" }, props: { doc: comparison, title: "When to use Tonka", description: "Compare tracked TODOs with plain comments, Git history and issue trackers." } },
     { params: { page: "commands" }, props: { doc: commands, title: "Command reference", description: "Tonka commands, paths, JSON output, exit codes and recovery." } },
     { params: { page: "install" }, props: { doc: install, title: "Installation", description: "Verify, install and update a Tonka candidate on Windows, Linux or macOS." } },
     { params: { page: "migration" }, props: { doc: migration, title: "Migration", description: "Move a single TONKA file to one file per item without changing IDs." } },
@@ -16,8 +22,9 @@ export function getStaticPaths() {
 const { doc, title, description } = Astro.props;
 // The same Markdown files link to siblings on GitHub and to routes on the site.
 const content = (await doc.compiledContent())
-  .replaceAll('href="install.md"', 'href="/docs/install/"')
-  .replaceAll('href="migration.md"', 'href="/docs/migration/"')
+  .replaceAll('href="../web/public/quickstart.gif"', 'href="/quickstart.gif"')
+  .replaceAll('href="quickstart.md', 'href="/docs/')
+  .replace(/href="(commands|comparison|examples|install|migration)\.md(?=["#])/g, 'href="/docs/$1/')
   .replaceAll('href="adr/', `href="${repo}/blob/main/docs/adr/`)
   .replaceAll('href="../', `href="${repo}/blob/main/`);
 ---

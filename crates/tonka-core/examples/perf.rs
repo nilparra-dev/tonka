@@ -6,7 +6,7 @@
 //! cargo run --release -p tonka-core --example perf -- --files 100000
 //! ```
 //!
-//! Exits with 1 when a warm median reaches the budget in DESIGN.md.
+//! Exits with 1 when a warm median reaches the budget in docs/design.md.
 
 use std::fs;
 use std::path::Path;

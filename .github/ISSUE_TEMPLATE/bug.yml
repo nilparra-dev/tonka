@@ -1,0 +1,37 @@
+name: Bug report
+description: Report a problem with a Tonka command or installation.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For security issues, follow the [private reporting instructions](https://github.com/nilparra-dev/tonka/security/policy).
+        Replace private paths, task titles and repository names with examples.
+  - type: input
+    id: version
+    attributes:
+      label: Tonka version
+      description: Paste the output of `tonka --version`. If installation failed, specify the archive or commit.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Operating system, shell and Git version
+      placeholder: Windows 11, PowerShell 7, Git 2.43.0
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How can we reproduce it?
+      description: Include the smallest set of commands that shows the problem. Mention shallow clones, worktrees or squash merges if relevant.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What happened, and what did you expect?
+      description: Include the exact error or unexpected output if you can share it.
+    validations:
+      required: true

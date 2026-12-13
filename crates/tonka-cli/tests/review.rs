@@ -251,6 +251,54 @@ fn a_commit_with_two_work_lines_links_both_items() {
 }
 
 #[test]
+fn a_reverted_closure_is_not_the_next_closure() {
+    let repo = Repo::git_init();
+    let id = "auth-7f3k";
+    repo.write_items(&["auth-7f3k  Login"]);
+    repo.write("login.rs", "fn login() {}\n");
+    repo.commit("plan\n\nWork: auth-7f3k");
+    repo.git(&["checkout", "-qb", "feature"]);
+    assert_eq!(repo.tonka(&["done", id]).code, 0);
+    repo.commit("first closure\n\nWork: auth-7f3k");
+    repo.git(&["revert", "--no-edit", "HEAD"]);
+    assert_eq!(repo.tonka(&["done", id]).code, 0);
+
+    let query = |args: &[&str]| {
+        let run = repo.tonka(args);
+        assert_eq!(run.code, 0, "{args:?}: {}", run.stderr);
+        json_doc(&run.stdout)
+    };
+    let check_status = |expected: &str| {
+        let review = query(&["review", "--base", "main", "--json"]);
+        let near = query(&["near", "login.rs", "--json"]);
+        let show = query(&["show", id, "--json"]);
+        assert_eq!(show["status"], expected);
+        assert_eq!(item(&review, id)["status"], expected);
+        assert_eq!(near["matches"][0]["id"], id);
+        assert_eq!(near["matches"][0]["status"], expected);
+    };
+    check_status("unknown");
+    assert!(
+        query(&["ls", "--done", "--json"])["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(repo.tonka(&["show", id, "--trailers"]).code, 2);
+
+    repo.commit("second closure\n\nWork: auth-7f3k");
+    check_status("done");
+    let hash = repo.git(&["rev-parse", "--short", "HEAD"]);
+    let done = query(&["ls", "--done", "--json"]);
+    assert_eq!(done["items"].as_array().unwrap().len(), 1);
+    assert_eq!(item(&done, id)["commit"], hash.trim());
+    assert_eq!(
+        query(&["resume", id, "--json"])["closed_by"]["hash"],
+        hash.trim()
+    );
+}
+
+#[test]
 fn open_and_done_items_keep_their_titles() {
     let repo = mixed_repo();
 

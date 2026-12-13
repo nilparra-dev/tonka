@@ -111,12 +111,6 @@ impl Workspace {
             Err(err) => return Err(Error::io(&dir, err)),
         }
 
-        let header = match fs::read_to_string(self.readme_path()) {
-            Ok(content) => parse_header(&content),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Header::Missing,
-            Err(err) => return Err(Error::io(self.readme_path(), err)),
-        };
-
         let mut entries = fs::read_dir(&dir)
             .map_err(|err| Error::io(&dir, err))?
             .collect::<std::result::Result<Vec<_>, _>>()
@@ -166,7 +160,17 @@ impl Workspace {
             }
         }
 
+        let header = self.read_header()?.unwrap_or(Header::Missing);
         Ok(Some(Items::from_parts(header, items, invalid)))
+    }
+
+    fn read_header(&self) -> Result<Option<Header>> {
+        let path = self.readme_path();
+        match fs::read_to_string(&path) {
+            Ok(content) => Ok(Some(parse_header(&content))),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(err) => Err(Error::io(path, err)),
+        }
     }
 
     pub fn scan(&self) -> Scan {
@@ -182,8 +186,6 @@ impl Workspace {
     /// Running it twice does not duplicate the section.
     pub fn init(&self) -> Result<Init> {
         self.ensure_items_dir()?;
-        // Refuse a legacy file or an unknown format before touching AGENTS.md.
-        self.writable_items()?;
 
         let agents_path = self.root.join(AGENTS_FILE);
         let (existing, exists) = match fs::read_to_string(&agents_path) {
@@ -443,13 +445,16 @@ impl Workspace {
             Err(err) => return Err(Error::io(&dir, err)),
         }
 
-        let readme = self.readme_path();
-        if readme.exists() {
-            return Ok(());
+        if let Some(header) = self.read_header()? {
+            return check_writable_header(&header);
         }
+        let readme = self.readme_path();
         match atomic::create_new(&readme, README_CONTENT.as_bytes()) {
             Ok(()) => Ok(()),
-            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+                // Another writer created the README first.
+                check_writable_header(&self.read_header()?.unwrap_or(Header::Missing))
+            }
             Err(err) => Err(Error::io(&readme, err)),
         }
     }
@@ -457,26 +462,19 @@ impl Workspace {
     /// Loads the items and checks that the header is one this build can
     /// change. A missing or unknown version is refused before any write.
     fn writable_items(&self) -> Result<Option<Items>> {
-        let items = self.load_items()?;
-        let Some(items) = items else {
+        let Some(items) = self.load_items()? else {
             return Ok(None);
         };
-        match items.header() {
-            Header::Current => Ok(Some(items)),
-            Header::Missing if items.is_empty() => {
-                // A concurrent writer may have created the directory but not
-                // the README yet. An empty directory is safe to initialize.
-                self.ensure_items_dir()?;
-                Ok(Some(Items::empty()))
+        if items.is_empty() && items.header() == &Header::Missing {
+            // Only a missing file can be initialized. Defer creation until
+            // the new item has passed validation.
+            if let Some(header) = self.read_header()? {
+                check_writable_header(&header)?;
             }
-            Header::Missing => Err(Error::invalid(format!(
-                "{FILE_NAME}/{README_NAME} has no version header, add \"{}\" as its first line",
-                crate::items::HEADER
-            ))),
-            Header::Unsupported(version) => Err(Error::invalid(format!(
-                "{FILE_NAME} uses format version {version}, which this tonka can't write"
-            ))),
+        } else {
+            check_writable_header(items.header())?;
         }
+        Ok(Some(items))
     }
 
     /// Writes a new item file, failing if the file already exists. The
@@ -484,6 +482,19 @@ impl Workspace {
     /// don't write over each other.
     fn write_new_item(&self, item: &Item) -> io::Result<()> {
         atomic::create_new(&self.item_path(&item.id), &item.file_bytes())
+    }
+}
+
+fn check_writable_header(header: &Header) -> Result<()> {
+    match header {
+        Header::Current => Ok(()),
+        Header::Missing => Err(Error::invalid(format!(
+            "{FILE_NAME}/{README_NAME} has no version header, add \"{}\" as its first line",
+            crate::items::HEADER
+        ))),
+        Header::Unsupported(version) => Err(Error::invalid(format!(
+            "{FILE_NAME} uses format version {version}, which this tonka can't write"
+        ))),
     }
 }
 

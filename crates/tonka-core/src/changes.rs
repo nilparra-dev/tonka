@@ -5,7 +5,7 @@ use std::path::Path;
 
 use crate::git::Git;
 use crate::id::Id;
-use crate::items::{FILE_NAME, parse_item_line};
+use crate::items::{FILE_NAME, item_id_from_path, parse_item_line};
 use crate::{Error, Result, text};
 
 /// The ref `lint --changed` compares against: `base` if given, otherwise
@@ -124,12 +124,6 @@ pub fn open_ids_with_removed(current: &HashSet<Id>, changed: &ChangedLines) -> H
         }
     }
     open
-}
-
-/// The ID named by a top-level `TONKA/<id>` path.
-fn item_id_from_path(path: &str) -> Option<Id> {
-    let (dir, file) = path.split_once('/')?;
-    (dir == FILE_NAME).then(|| Id::parse(file)).flatten()
 }
 
 /// A line the diff removed, with its position in the version at the base.

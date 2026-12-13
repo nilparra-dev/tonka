@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashSet};
 use crate::Result;
 use crate::git::{ClosedCommit, FileChange, Git};
 use crate::id::Id;
-use crate::items::{FILE_NAME, Item, parse_item_file, parse_item_line};
+use crate::items::{FILE_NAME, Item, item_id_from_path, parse_item_file, parse_item_line};
 
 /// How many commits `show` and `lint` read for trailers by default.
 /// `--all-history` lifts the limit. The items directory history is always read
@@ -69,33 +69,28 @@ impl ItemsHistory {
         }
     }
 
-    /// Items whose file was deleted and that are not in `open`, sorted by ID.
-    /// A line that is removed and added back in the same commit is an edit,
-    /// not a deletion. For items closed more than once, the latest wins. A
-    /// real file closure always wins over a `Work-Closed` trailer.
+    /// Items whose latest change was a deletion and that are not in `open`,
+    /// sorted by ID. File history takes precedence over squash trailers.
     pub fn closed_items(&self, open: &HashSet<Id>) -> Vec<ClosedItem> {
-        let mut closed: BTreeMap<Id, ClosedItem> = BTreeMap::new();
+        let mut closed = BTreeMap::new();
+        let mut seen = HashSet::new();
         for change in &self.changes {
-            let added: HashSet<Id> = parse_lines(&change.added).map(|item| item.id).collect();
-            for item in parse_lines(&change.removed) {
-                if open.contains(&item.id)
-                    || added.contains(&item.id)
-                    || closed.contains_key(&item.id)
-                {
-                    continue;
-                }
-                closed.insert(
-                    item.id.clone(),
-                    ClosedItem {
-                        item,
-                        hash: change.hash.clone(),
-                        subject: change.subject.clone(),
-                    },
-                );
+            // A reopen supersedes an older deletion even when the working
+            // tree has already lost the file again.
+            if !seen.insert(change.path.as_str()) {
+                continue;
+            }
+            if let Some(id) = item_id_from_path(&change.path)
+                && !open.contains(&id)
+                && let Some(closure) = deletion(change, &id)
+            {
+                closed.insert(id, closure);
             }
         }
         for closure in &self.closures {
-            if open.contains(&closure.item.id) || closed.contains_key(&closure.item.id) {
+            if open.contains(&closure.item.id)
+                || seen.contains(item_path(&closure.item.id).as_str())
+            {
                 continue;
             }
             closed.insert(closure.item.id.clone(), closure.clone());
@@ -108,26 +103,8 @@ impl ItemsHistory {
     /// read in full for other reasons. File history wins over a trailer.
     pub fn closed_item(&self, id: &Id) -> Option<ClosedItem> {
         let path = item_path(id);
-        for change in &self.changes {
-            if change.path != path {
-                continue;
-            }
-            let added = parse_lines(&change.added).any(|item| &item.id == id);
-            let removed = parse_lines(&change.removed).find(|item| &item.id == id);
-            match (removed, added) {
-                // The latest change is an edit, so the item is still open.
-                (Some(_), true) => return None,
-                (Some(item), false) => {
-                    return Some(ClosedItem {
-                        item,
-                        hash: change.hash.clone(),
-                        subject: change.subject.clone(),
-                    });
-                }
-                // The latest change created or reopened the file.
-                (None, true) => return None,
-                (None, false) => {}
-            }
+        if let Some(change) = self.changes.iter().find(|change| change.path == path) {
+            return deletion(change, id);
         }
         self.closures
             .iter()
@@ -145,6 +122,18 @@ impl ItemsHistory {
             .chain(self.closures.iter().map(|closure| closure.item.id.clone()))
             .collect()
     }
+}
+
+fn deletion(change: &FileChange, id: &Id) -> Option<ClosedItem> {
+    if parse_lines(&change.added).any(|item| &item.id == id) {
+        return None;
+    }
+    let item = parse_lines(&change.removed).find(|item| &item.id == id)?;
+    Some(ClosedItem {
+        item,
+        hash: change.hash.clone(),
+        subject: change.subject.clone(),
+    })
 }
 
 /// The path of an item's file, relative to the git root.
@@ -452,6 +441,18 @@ mod tests {
         assert_eq!(closed[0].item.title, "Valid closure");
         assert!(history.closed_item(&id("bill-2m9q")).is_none());
         assert!(history.closed_item(&id("mail-0000")).is_none());
+    }
+
+    #[test]
+    fn a_reopen_supersedes_a_squashed_closure_too() {
+        let git = FakeGit {
+            items_history: vec![change("c2", "TONKA/auth-7f3k", &[], &["auth-7f3k  New"])],
+            closed_commits: vec![closed_commit("c1", &["auth-7f3k"], &["auth-7f3k  Old"])],
+            ..FakeGit::default()
+        };
+        let history = ItemsHistory::read(&git, None).unwrap();
+        assert!(history.closed_item(&id("auth-7f3k")).is_none());
+        assert!(history.closed_items(&HashSet::new()).is_empty());
     }
 
     #[test]

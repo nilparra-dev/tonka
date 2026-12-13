@@ -48,6 +48,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    // TODO(cli-mz8r): Report the running binary and repository checks without writes.
     /// Create TONKA/ and add the work-tracking section to AGENTS.md.
     Init,
     /// Create an item and print its ID.

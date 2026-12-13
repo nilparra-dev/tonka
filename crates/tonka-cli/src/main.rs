@@ -79,6 +79,7 @@ enum Command {
         #[arg(long, value_name = "N")]
         limit: Option<usize>,
     },
+    // TODO(items-a593): Restore a recorded closure under its original ID.
     /// Show the description, anchors and commits of one item.
     Show {
         id: String,

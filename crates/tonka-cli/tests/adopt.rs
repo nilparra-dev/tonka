@@ -596,6 +596,28 @@ fn adopt_refuses_to_write_when_a_source_cannot_be_read() {
 }
 
 #[test]
+fn concurrent_new_and_adopt_keep_both_items_and_the_correct_anchor() {
+    let repo = Repo::git_init();
+    repo.write_items(&[]);
+    repo.write("src/app.rs", "// TODO: check input\n");
+    repo.commit("base");
+    let mut new = repo.spawn_tonka(&["new", "Update notes", "--area", "docs"]);
+    let mut adopt = repo.spawn_tonka(&["adopt", "src", "--area", "app", "--write"]);
+    let created = new.wait().unwrap();
+    let adopted = adopt.wait().unwrap();
+    assert!(created.success() && adopted.success());
+    let ids = repo.item_ids();
+    assert_eq!(ids.len(), 2);
+    assert!(repo.read_item(&ids[0]).contains("check input"));
+    assert!(repo.read_item(&ids[1]).contains("Update notes"));
+    assert_eq!(
+        repo.read("src/app.rs"),
+        format!("// TODO({}): check input\n", ids[0])
+    );
+    assert_eq!(repo.tonka(&["lint"]).code, 0);
+}
+
+#[test]
 fn adopt_summarizes_binary_skips_separately_from_warnings() {
     let repo = Repo::git_init();
     repo.write("src/app.ts", "// TODO: adopt me\n");

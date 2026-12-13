@@ -92,7 +92,19 @@ Include the case you tested, results and any untested platforms in the PR. For C
 
 The static build uses `https://tonka.udyat.dev` for canonical and sharing URLs. Set `SITE_URL` to a different origin to test a preview. Serve the site at the domain root.
 
-Deployment is off by default. To use GitHub Pages, configure the custom domain, DNS and HTTPS, select GitHub Actions as the Pages source, then set the repository variable `TONKA_PAGES` to `true`. Each push to `main` then deploys the tested `web/dist` artifact. Pull requests and tags never deploy. Leave the variable unset if another service hosts the site.
+Cloudflare Workers Builds deploys the `tonka` Worker from `main`. Set the root to `web`,
+`NODE_VERSION` to `24`, the build command to `npm run build` and the deploy command to
+`npx wrangler deploy`. Leave branch previews off and `TONKA_PAGES` unset. Changes
+under `docs/` and `brand/` also affect the build.
+
+[Wrangler](web/wrangler.jsonc) serves only `web/dist` on `tonka.udyat.dev`. The website
+is public even when the source repository is private. Import public guides explicitly
+in the docs route rather than copying the entire `docs/` directory.
+
+After building, run `npx wrangler deploy --dry-run` in `web/` to check the upload
+without publishing. Run `npx wrangler dev --local` to check redirects and the custom
+404 page. For a rollback, select the previous working version in the Worker's
+Deployments tab and revert the change through a PR before the next deployment.
 
 ## GitHub Actions for other repositories
 

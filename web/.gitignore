@@ -4,3 +4,4 @@
 /.hallmark/
 /test-results/
 /playwright-report/
+/.wrangler/

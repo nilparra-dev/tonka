@@ -1,87 +1,20 @@
-@import "../../brand/tokens.css";
-
-@font-face {
-  font-family: "Inter Variable";
-  src: url("/fonts/inter-variable.woff2") format("woff2");
-  font-weight: 100 900;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "Commit Mono";
-  src: url("/fonts/commit-mono.woff2") format("woff2");
-  font-weight: 400;
-  font-display: swap;
-}
-
 :root {
-  color-scheme: dark;
-  --surface: #0c0c0c;
-  --edge: #303030;
   --flush-light: #ff876f;
   --flush-deep: #ff4646;
   --udyat-blue: #2f6bff;
   --udyat-copy: #acacac;
   --quiet: var(--tonka-decoration);
   --clear: transparent;
-  --gutter: clamp(1.25rem, 5.5vw, 6.25rem);
-  --page-padding: clamp(12px, 2.8vh, 32px);
   --signature-height: clamp(48px, 18vh - 34px, 88px);
   --footer-edge: calc(var(--page-padding) + var(--signature-height));
-  --turn: cubic-bezier(.22, 1, .36, 1);
 }
 
-* { box-sizing: border-box; }
-[hidden] { display: none !important; }
-html, body { overflow-x: clip; }
-html { background: var(--tonka-background); }
-body {
-  margin: auto;
-  max-width: 1680px;
-  min-height: 100vh;
-  min-height: 100dvh;
-  padding: var(--page-padding) var(--gutter);
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto 1fr auto;
-  color: var(--tonka-foreground);
-  font: 400 1rem/1.5 var(--tonka-sans);
-  font-optical-sizing: none;
-  font-feature-settings: var(--tonka-sans-features);
-  -webkit-font-smoothing: antialiased;
-}
-
-button, a {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 44px;
-  gap: 8px;
-  padding: 0;
-  border: 0;
-  color: inherit;
-  background: none;
-  font: inherit;
-  text-decoration: none;
-  cursor: pointer;
-  transition: color 160ms var(--turn);
-}
-button { min-width: 44px; }
-button[aria-disabled="true"] { cursor: progress; opacity: .7; }
-button:hover, a:hover, a[aria-current="page"] { color: var(--tonka-focus); }
-button:active, a:active { opacity: .7; }
-:focus-visible { outline: 2px solid var(--tonka-focus); outline-offset: 4px; }
-header, nav, footer { display: flex; align-items: center; }
-header, footer {
-  position: relative;
-  justify-content: space-between;
-  color: var(--tonka-secondary);
-  font-size: .9rem;
-}
-nav { gap: clamp(16px, 2vw, 32px); }
 footer {
+  position: relative;
   display: grid;
   grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  color: var(--tonka-secondary);
   font-size: .84rem;
 }
 footer a:first-child { justify-self: start; }
@@ -125,16 +58,7 @@ kbd {
 .play-icon, [data-paused] .pause-icon, .tap, .close, [aria-expanded="true"] .hold { display: none; }
 [data-paused] .play-icon, [aria-expanded="true"] .close { display: block; }
 
-main {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  justify-items: center;
-  align-content: center;
-  text-align: center;
-  min-width: 0;
-  padding-block: 1rem;
-}
-main > :not(.field) { position: relative; min-width: 0; max-width: 100%; }
+main > :not(.field) { position: relative; }
 .glance {
   width: min(45rem, 46vw, 80vh);
   margin-block: -3rem clamp(4px, 1.2vh, 16px);
@@ -152,18 +76,8 @@ main > :not(.field) { position: relative; min-width: 0; max-width: 100%; }
 .glance svg * { animation-iteration-count: 1; animation-duration: 3.8s; }
 :root:not([data-typing]) .glance svg * { animation-name: none; }
 [data-paused] .glance svg * { animation-play-state: paused; }
-h1, h2 {
-  font-weight: var(--tonka-headline-weight);
-  line-height: 1.06;
-  letter-spacing: var(--tonka-headline-tracking);
-  margin: 0;
-  min-width: 0;
-  overflow-wrap: break-word;
-  text-wrap: balance;
-}
-h1 { font-size: clamp(2.6rem, 6.65vw, 5.5rem); }
 #intro p { color: var(--tonka-secondary); font-size: clamp(1rem, 1.5vw, 1.25rem); margin: 16px 0 0; }
-code, .field, #trace p {
+.field, #trace p {
   font-family: var(--tonka-mono);
   font-feature-settings: normal;
 }
@@ -230,6 +144,7 @@ code, .field, #trace p {
 .output { left: var(--gutter); bottom: max(14%, var(--footer-edge)); color: var(--tonka-code); }
 .field b { font-weight: 400; color: var(--tonka-focus); }
 .field .active { color: var(--tonka-code); }
+/* Only the demo overlays a TODO with its replacement. */
 .line { display: inline-grid; vertical-align: top; }
 .line > span { grid-area: 1 / 1; justify-self: start; }
 .output > div, .record, [data-step] .commit,
@@ -406,8 +321,6 @@ code, .field, #trace p {
   #why { color: var(--tonka-foreground); }
 }
 @media (max-width: 600px) {
-  header { font-size: .85rem; }
-  h1 { font-size: 10.6vw; }
   .field { font-size: .73rem; }
   .field .snippet { top: 12%; }
   .field .cli, #review .core { left: min(26vw, 100% - 44ch); }
@@ -425,7 +338,6 @@ code, .field, #trace p {
   [data-inspecting] .glance { width: 30vh; }
   #trace h2 { margin-bottom: 12px; }
   #trace p { margin: 4px 0 12px; }
-  h1 { font-size: min(10.6vw, 7vh); }
 }
 @media (max-width: 370px) {
   .result span { display: none; }
@@ -439,7 +351,6 @@ code, .field, #trace p {
 @media (max-height: 520px) {
   .field { display: none; }
   .glance { width: 32vh; }
-  main { padding-block: 0; }
   #intro p, .install { margin-top: 8px; }
   #trace h2, #trace p { margin: 0; }
   #trace h2 { font-size: 1.5rem; }
@@ -447,7 +358,6 @@ code, .field, #trace p {
   .history strong, #trace a { min-height: 32px; line-height: 32px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { transition: none !important; }
   .hit .line::before, .hit .commit::before, .hit .result::before { animation-name: highlight; }
   @keyframes highlight {
     from { opacity: .22; }

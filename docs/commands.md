@@ -126,12 +126,14 @@ The workspace root is the Git working tree root. Outside Git, Tonka uses the nea
 
 `--limit N` caps each list independently after filtering or ranking. It limits output, not the scan. Use `--limit 0 --json` for counts and empty lists. JSON includes `totals` before truncation when a limit applies. Only `resume` applies a limit by default.
 
-| Command | Top-level `totals` | Nested `totals` |
-|---|---|---|
-| `ls` | `items` | |
-| `show`, `resume` | `anchors`, `commits` | |
-| `near` | `matches` | `reasons` per match |
-| `review` | `items`, `commits`, `unlinked`, `anchors.added`, `anchors.removed` | `anchors.added`, `anchors.removed`, `commits` per item |
+| Command | Top-level `totals` |
+|---|---|
+| `ls` | `items` |
+| `show`, `resume` | `anchors`, `commits` |
+| `near` | `matches` |
+| `review` | `items`, `commits`, `unlinked`, `anchors.added`, `anchors.removed` |
+
+Two commands also report nested `totals`. `near` counts `reasons` per match. `review` counts `anchors.added`, `anchors.removed` and `commits` per item.
 
 `show`, `resume` and full `lint` search the latest 5,000 commits for `Work:` trailers. Use `show --all-history` or `lint --all-history` for all reachable commits. The cap doesn't apply to item file history or the commit range in `lint --changed`.
 

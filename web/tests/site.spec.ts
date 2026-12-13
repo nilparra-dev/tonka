@@ -62,6 +62,32 @@ test("reduced motion starts still and allows inspection before opting into playb
   await expect(page.locator("#trace")).toBeHidden();
 });
 
+test("highlighted examples read left to right without overlapping or clipping", async ({ page }) => {
+  for (const path of ["/docs/install/", "/docs/commands/", "/docs/migration/"]) {
+    await page.goto(path);
+    await page.evaluate(() => document.fonts.ready);
+    const blocks = page.locator("article pre");
+    await expect(blocks.first()).toBeVisible();
+    const broken = await blocks.evaluateAll(examples => examples.filter(block => {
+      if (block.scrollWidth > block.clientWidth) return true;
+      // A highlighted token can wrap onto multiple rows on a phone.
+      const text = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      let previous: DOMRect | undefined;
+      while (text.nextNode()) {
+        range.selectNodeContents(text.currentNode);
+        for (const rect of range.getClientRects()) {
+          if (!rect.width) continue;
+          if (previous && rect.top === previous.top && rect.left < previous.right - 1) return true;
+          previous = rect;
+        }
+      }
+      return false;
+    }).map(block => block.textContent.slice(0, 32)));
+    expect(broken, path).toEqual([]);
+  }
+});
+
 test("navigation, metadata, local links and the missing page work in the static build", async ({ page, request }) => {
   for (const path of ["/", "/docs/", "/docs/commands/", "/docs/install/", "/docs/migration/"]) {
     const response = await page.goto(path);
@@ -97,6 +123,7 @@ test("the footer leaves the install command and playback controls reachable", as
       elements.filter(element => {
         const r = element.getBoundingClientRect();
         return r.left < 0 || r.right > innerWidth || r.bottom > innerHeight ||
+          element.scrollWidth > element.clientWidth + 1 ||
           !element.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
       }).map(element => element.id || element.textContent)
     );

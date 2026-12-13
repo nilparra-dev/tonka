@@ -107,6 +107,9 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm run build
+      - run: npx wrangler deploy --dry-run
+        env:
+          WRANGLER_SEND_METRICS: "false"
       - run: npx playwright install --with-deps chromium --only-shell
       - run: npm run test:e2e
       - uses: actions/upload-pages-artifact@v5

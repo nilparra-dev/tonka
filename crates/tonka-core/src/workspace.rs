@@ -333,6 +333,38 @@ impl Workspace {
         Ok(())
     }
 
+    /// Restores a committed closure without replacing a local file.
+    pub fn reopen_item(&self, git: &dyn Git, id: &Id) -> Result<Item> {
+        if git.toplevel()?.is_none() {
+            return Err(Error::invalid("reopen requires a Git repository"));
+        }
+        if self
+            .writable_items()?
+            .is_some_and(|items| items.contains(id))
+        {
+            return Err(Error::invalid(format!("{id} is already open")));
+        }
+        let path = self.item_path(id);
+        match fs::symlink_metadata(&path) {
+            Ok(_) => return Err(Error::invalid(format!("{FILE_NAME}/{id} already exists"))),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => return Err(Error::io(&path, err)),
+        }
+        let file = format!("{FILE_NAME}/{id}");
+        if git.show_file_bytes("HEAD", &file)?.is_some() {
+            return Err(Error::invalid(format!(
+                "{id} has a pending deletion, restore {file} with git"
+            )));
+        }
+        let item = ItemsHistory::read_item(git, id)?
+            .reopen_candidate(git, id)?
+            .ok_or_else(|| Error::invalid(format!("no recorded closure for {id}")))?;
+        self.ensure_items_dir()?;
+        self.write_new_item(&item)
+            .map_err(|err| Error::io(&path, err))?;
+        Ok(item)
+    }
+
     /// Deletes an open item's file. Refuses while anchors still point to it,
     /// when the scan could not read every file, and when HEAD does not record
     /// the item's current text. The last guard keeps a title or description

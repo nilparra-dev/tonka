@@ -22,6 +22,8 @@ An ID is an area, a dash and four lowercase Crockford base32 characters, like `a
 
 ## Working on an item
 
+When resuming work on a recorded closure, use `tonka reopen <id>` to restore the original item and commit the file. It also reads paired squash trailers. If the deletion is still pending, the file is in `HEAD` instead.
+
 1. Read it with `tonka show <id>`. It prints the title, description, anchors as `file:line` and commits that carry its trailer. Use `--limit 5` for the first five anchors and five most recent matching commits.
 2. Work on a branch named `<id>-topic`, for example `auth-7f3k-passkeys`. With the hook installed (`tonka hook install`), commits on that branch get `Work: <id>` until the closure is committed. Without the hook, add the trailer yourself as the last paragraph of the message:
 

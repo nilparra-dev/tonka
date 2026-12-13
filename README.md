@@ -81,6 +81,23 @@ $ git commit -m "Validate WebAuthn challenge" -m "Work: auth-7f3k"
 
 `done` confirms that the file was removed. Until you commit the deletion, `show`, `resume`, `review`, `near` and `why` report `pending` and use the item text from `HEAD`. Staging the deletion is not enough. `resume --json` returns `closed_by: null` and `ls --done` lists only recorded closures. If you revert a closure and run `done` again, Tonka waits for the new deletion commit.
 
+### Reopen an item
+
+`tonka reopen` restores the last valid item file with its original ID, title, owners and description. If a squash dropped the file history, it reads the matching `Work-Closed:` trailer. Commit the restored file to record the reopening.
+
+```text
+$ tonka reopen auth-7f3k
+auth-7f3k reopened
+```
+
+With `--json`, the same command returns the restored item:
+
+```json
+{"schema":1,"id":"auth-7f3k","status":"open","title":"Passkey login","owners":[],"description":null}
+```
+
+The command exits 2 if Git history is unavailable, the closure is unknown or pending, or the item is already open. It never replaces an existing path. To undo a pending deletion, restore the item from `HEAD` instead.
+
 ### Why was this line written?
 
 `why` and `near` take paths relative to the repository root, even from a subfolder. You can paste a path from `show` into either command. `why` needs an existing file and a line number. `near` can also find commits for a deleted file. An explicit `adopt` path starts at the current directory instead.

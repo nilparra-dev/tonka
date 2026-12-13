@@ -1,13 +1,13 @@
 # Install Tonka
 
-The first release candidate is in testing. You can build it with Cargo or download an archive from CI. Both options need read access to the repository.
+Install Git for history lookups. Choose a [prebuilt archive](#prebuilt-candidates) to skip the Rust build.
 
 ## From source
 
 With Git and Rust 1.88 or newer:
 
 ```sh
-cargo install --locked --git https://github.com/nilparra-dev/tonka
+cargo install --locked --git https://github.com/nilparra-dev/tonka --tag v0.1.0-rc.1
 ```
 
 To build the version in a local checkout instead, run this from its root:
@@ -20,17 +20,28 @@ Check `tonka --version`, then try the [quickstart](quickstart.md).
 
 ## Prebuilt candidates
 
-Open the repository's [CI runs](https://github.com/nilparra-dev/tonka/actions/workflows/ci.yml). These are test builds, not public releases.
-
-Choose a successful run for the commit you want to test. Download `tonka-<target>` from **Artifacts** and unzip it in an empty directory. It contains a `.tar.gz` and its `.sha256` file. Run the commands below in that directory. No Rust toolchain is needed. Install Git for repository history.
+Download the archive and checksum for your system from [Tonka 0.1.0-rc.1](https://github.com/nilparra-dev/tonka/releases/tag/v0.1.0-rc.1). Save both files in the same empty directory. Run the commands for your system there.
 
 | System | x64 | ARM64 |
 |---|---|---|
-| Windows | `x86_64-pc-windows-msvc` | `aarch64-pc-windows-msvc` |
-| Linux with glibc | `x86_64-unknown-linux-gnu` | `aarch64-unknown-linux-gnu` |
-| macOS | `x86_64-apple-darwin` | `aarch64-apple-darwin` |
+| [Windows](#windows-powershell) | [Archive][win-x64] · [SHA-256][win-x64-sha] | [Archive][win-arm] · [SHA-256][win-arm-sha] |
+| [Linux with glibc](#linux-and-macos) | [Archive][linux-x64] · [SHA-256][linux-x64-sha] | [Archive][linux-arm] · [SHA-256][linux-arm-sha] |
+| [macOS](#linux-and-macos) | [Intel][mac-x64] · [SHA-256][mac-x64-sha] | [Apple silicon][mac-arm] · [SHA-256][mac-arm-sha] |
 
-Pull requests and pushes to `main` build Windows x64, Linux x64 and macOS ARM64. Manual runs and version tags request all six targets. [Run 49049327739](https://github.com/nilparra-dev/tonka/actions/runs/49049327739) built and installed all six at `d480249`. Check the install job for your target when using a newer archive. The checksum checks the download against that run. It does not authenticate the publisher.
+[win-x64]: https://github.com/nilparra-dev/tonka/releases/download/v0.1.0-rc.1/tonka-0.1.0-rc.1-x86_64-pc-windows-msvc.tar.gz
+[win-x64-sha]: https://github.com/nilparra-dev/tonka/releases/download/v0.1.0-rc.1/tonka-0.1.0-rc.1-x86_64-pc-windows-msvc.tar.gz.sha256
+[win-arm]: https://github.com/nilparra-dev/tonka/releases/download/v0.1.0-rc.1/tonka-0.1.0-rc.1-aarch64-pc-windows-msvc.tar.gz
+[win-arm-sha]: https://github.com/nilparra-dev/tonka/releases/download/v0.1.0-rc.1/tonka-0.1.0-rc.1-aarch64-pc-windows-msvc.tar.gz.sha256
+[linux-x64]: https://github.com/nilparra-dev/tonka/releases/download/v0.1.0-rc.1/tonka-0.1.0-rc.1-x86_64-unknown-linux-gnu.tar.gz
+[linux-x64-sha]: https://github.com/nilparra-dev/tonka/releases/download/v0.1.0-rc.1/tonka-0.1.0-rc.1-x86_64-unknown-linux-gnu.tar.gz.sha256
+[linux-arm]: https://github.com/nilparra-dev/tonka/releases/download/v0.1.0-rc.1/tonka-0.1.0-rc.1-aarch64-unknown-linux-gnu.tar.gz
+[linux-arm-sha]: https://github.com/nilparra-dev/tonka/releases/download/v0.1.0-rc.1/tonka-0.1.0-rc.1-aarch64-unknown-linux-gnu.tar.gz.sha256
+[mac-x64]: https://github.com/nilparra-dev/tonka/releases/download/v0.1.0-rc.1/tonka-0.1.0-rc.1-x86_64-apple-darwin.tar.gz
+[mac-x64-sha]: https://github.com/nilparra-dev/tonka/releases/download/v0.1.0-rc.1/tonka-0.1.0-rc.1-x86_64-apple-darwin.tar.gz.sha256
+[mac-arm]: https://github.com/nilparra-dev/tonka/releases/download/v0.1.0-rc.1/tonka-0.1.0-rc.1-aarch64-apple-darwin.tar.gz
+[mac-arm-sha]: https://github.com/nilparra-dev/tonka/releases/download/v0.1.0-rc.1/tonka-0.1.0-rc.1-aarch64-apple-darwin.tar.gz.sha256
+
+The checksum detects a damaged download. It does not authenticate the publisher.
 
 ## Windows PowerShell
 
@@ -121,7 +132,7 @@ Copy-Item skills\tonka\SKILL.md "$HOME\.config\opencode\skills\tonka\"
 
 ## Update or remove
 
-Compare the commit in `tonka --version` with the run's commit. In a project, `tonka doctor` shows the executable path. A project without `TONKA/` reports a setup issue until you choose to run `tonka init`.
+Compare the commit in `tonka --version` with the release tag. In a project, `tonka doctor` shows the executable path. A project without `TONKA/` reports a setup issue until you choose to run `tonka init`.
 
 Keep the previous archive for rollback. To update, close running copies of Tonka and repeat the steps in a fresh directory. To roll back, repeat them with the previous archive. [Update the optional skill](#for-coding-agents) from the same extracted directory.
 

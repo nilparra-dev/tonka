@@ -2,7 +2,7 @@
 
 This document describes `tonka`, a small tool for tracking work in any codebase, from a personal project to a large monorepo. People and coding agents use it the same way.
 
-The first release candidate is in testing. See the [roadmap](#roadmap) for distribution plans and the [decision records](adr/) for the formats that other repositories depend on.
+See [installation](install.md) for the first release candidate and the [decision records](adr/) for the formats that other repositories depend on.
 
 ## Goals
 
@@ -290,7 +290,7 @@ Rust. See [ADR-0001](adr/0001-rust.md). The ripgrep crates (`ignore`, `grep-sear
 A Cargo workspace with two crates.
 
 - `tonka-core`: the library. Items directory reader and writer, anchor scanner, ID generation, lint rules, and a `Git` trait for everything that touches history. No console output, no `process::exit`.
-- `tonka`: argument parsing with `clap`, output formatting, exit codes. The package name is `tonka`, so `cargo install tonka` will work once the crate is published; the directory is `crates/tonka-cli`.
+- `tonka`: argument parsing with `clap`, output formatting, exit codes. The package name is `tonka` and the directory is `crates/tonka-cli`.
 
 The `Git` trait is implemented by shelling out to `git` at first. Tests use a fake implementation or a real repo in a temp directory. Switching to `gix` later only touches the implementation, and only if shelling out breaks the performance budget.
 
@@ -339,7 +339,7 @@ Homebrew, Scoop or winget and an npm wrapper are future options. The npm name `t
 
 1. **Walking skeleton.** Done. Items directory with a version header, anchor scanner, `new`, `show` and `lint`, running in the CI of the `tonka` repo.
 2. **Daily use.** Done. `ls`, `done`, trailers in `show`, `hook install`, `help agents`, `lint --changed` and `--format github`.
-3. **Adoption.** In progress. Native candidates include the agent skill. The website and [CI example for other projects](../CONTRIBUTING.md#github-actions-for-other-repositories) cover the first task and pull request. Public releases, package managers and a pre-commit hook are still pending.
+3. **Adoption.** In progress. Native candidates include the agent skill. The website and [CI example for other projects](../CONTRIBUTING.md#github-actions-for-other-repositories) cover the first task and pull request. Package manager integrations and a pre-commit hook are still pending.
 4. **Only if people ask.** A thin MCP wrapper, an LSP, sync with GitHub Issues, a scan cache.
 
 ## Open questions

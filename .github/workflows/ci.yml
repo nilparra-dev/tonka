@@ -125,6 +125,22 @@ jobs:
         with:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
+      - name: Record the benchmark environment
+        run: |
+          git rev-parse HEAD
+          git --version
+          rustc -Vv
+          uname -a
+          lscpu
+          free -h
       - run: cargo run --locked --release --quiet -p tonka-core --example perf -- --files 10000
       - run: cargo run --locked --release --quiet -p tonka-core --example perf -- --files 100000
       - run: cargo run --locked --release --quiet -p tonka-core --example history -- --items 2500
+      - name: Measure the CLI and long histories on release rehearsals and tags
+        if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
+        run: |
+          cargo build --locked --release -p tonka
+          python3 .github/measure-cli.py target/release/tonka
+          for commits in 50000 100000; do
+            cargo run --locked --release --quiet -p tonka-core --example history -- --items 2500 --commits "$commits"
+          done

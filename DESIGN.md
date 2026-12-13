@@ -271,12 +271,12 @@ It rewrites other people's code, so it is careful by default.
 
 - `tonka show` reads trailers from the latest 5,000 commits by default. `--all-history` removes that limit. The lookup for an individual closed item follows its file path back through all available history.
 - `tonka lint --changed` scans only the changed files unless an item disappeared, in which case it scans for anchors that just became orphaned.
-- The file benchmark runs the same `check::run` as the CLI. The history benchmark measures a different cost: `cargo run --release -p tonka-core --example history -- --items 2500` generates 5,002 commits and reports median lookup times. It checks the results without imposing a timing threshold.
-- Measured with the benchmark, release build on Windows 11, warm cache: 10k files, show 113 ms and lint --changed 243 ms; 100k files, show 663 ms and lint --changed 865 ms (about 1.0 s on slower runs). The benchmark allows 1.5x on Windows for Defender and filesystem overhead. CI runs the same benchmark on Ubuntu with the table's numbers. `git diff` dominates the 100k lint path, so measure before adding work there.
+- The file benchmark checks the median of five warm runs after one warm-up. It measures core operations, including Git but excluding CLI startup and formatting. Windows allows 1.5x for Defender and filesystem overhead. Ubuntu CI uses the table as written. The lint stage breakdown comes from the median run.
+- The [release checks](docs/release.md) measure CLI startup, adoption, memory and long histories separately. Those measurements have correctness checks but no time limits.
 
 ```text
-cargo run --release -p tonka-core --example perf -- --files 10000
-cargo run --release -p tonka-core --example perf -- --files 100000
+cargo run --locked --release -p tonka-core --example perf -- --files 10000
+cargo run --locked --release -p tonka-core --example perf -- --files 100000
 ```
 
 ## Implementation

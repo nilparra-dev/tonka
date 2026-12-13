@@ -41,7 +41,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: tonka-${{ inputs.target }}
-      - name: Install, update and uninstall without a checkout or Rust build
+      - name: Install, replace and uninstall without a checkout or Rust build
         shell: bash
         env:
           TARGET: ${{ inputs.target }}
@@ -84,3 +84,52 @@ jobs:
           rm "../bin/$binary"
           test ! -e "../bin/$binary"
           test -s "TONKA/$id"
+      - name: Recover closed work from independent merge and squash clones
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$PWD/unpack:$PATH"
+          git init -qb main project
+          cd project
+          git config user.name "Release check"
+          git config user.email "check@example.com"
+          tonka init
+          git add .
+          git commit -qm "Initialize project"
+          git switch -qc feature
+          title="Retry the request"
+          id=$(tonka new "$title" --area net)
+          echo "// TODO($id): retry" > client.js
+          git add .
+          git commit -qm "Plan retries" -m "Work: $id"
+          echo "export const retries = 3;" > client.js
+          tonka done "$id"
+          git add -u
+          git commit -qm "Implement retries" -m "Work: $id"
+          tonka lint --changed --base main
+          trailers=$(tonka review --base main --trailers)
+          grep -Fx "Work-Closed: $id  $title" <<< "$trailers"
+
+          git switch -qc merged main
+          git merge -q --no-ff -m "Merge retries" feature
+          git switch -qc squashed main
+          git merge -q --squash feature
+          git commit -qm "Squash retries" -m "$trailers"
+          for branch in merged squashed; do
+            git clone -q --no-local --single-branch -b "$branch" . "../$branch"
+            (
+              cd "../$branch"
+              test ! -e "TONKA/$id"
+              tonka show "$id" | grep -Fx "$id done  $title"
+              tonka resume "$id" | grep -Fx "$id done  $title"
+              tonka why client.js:1 | grep -F "$id  $title  (done)"
+              tonka lint --all-history
+              git switch -qc stale
+              echo "// TODO($id): stale reference" >> client.js
+              git -c user.name=Check -c user.email=check@example.com commit -qam "Reintroduce a stale anchor"
+              status=0
+              tonka lint --changed --base "$branch" > ../diagnostic || status=$?
+              test "$status" = 1
+              grep -F "client.js:2:4: anchor $id points to no open item" ../diagnostic
+            )
+          done

@@ -16,18 +16,20 @@ use tonka_core::show::{self, Status};
 use tonka_core::why;
 use tonka_core::workspace::Workspace;
 
-const USAGE: &str = "history [--items 1..10000] [--runs 1..100]";
+const USAGE: &str = "history [--items 1..10000] [--commits N] [--runs 1..100]";
 const OPEN: &str = "open-0000";
 const SOURCE: &str = "src/oldest.rs";
 
 fn main() -> ExitCode {
     let mut count = 2500;
     let mut runs = 5;
+    let mut requested = None;
     let mut args = env::args().skip(1);
     while let Some(flag) = args.next() {
         let value = args.next().and_then(|n| n.parse::<usize>().ok());
         match (flag.as_str(), value) {
             ("--items", Some(n @ 1..=10_000)) => count = n,
+            ("--commits", Some(n)) => requested = Some(n),
             ("--runs", Some(n @ 1..=100)) => runs = n,
             ("--help" | "-h", _) => {
                 println!("{USAGE}");
@@ -38,6 +40,15 @@ fn main() -> ExitCode {
                 return ExitCode::from(2);
             }
         }
+    }
+
+    // The first closure must predate the default window. One item is
+    // squashed into a single commit when there are at least two closed items.
+    let minimum = (2 * count).max(DEFAULT_HISTORY + 2);
+    let commits = requested.unwrap_or(minimum);
+    if commits < minimum {
+        eprintln!("--commits must be at least {minimum} for {count} items");
+        return ExitCode::from(2);
     }
 
     // ShellGit starts its own subprocesses. Run the entire fixture with an
@@ -60,7 +71,7 @@ fn main() -> ExitCode {
         return ExitCode::from(status.code().unwrap_or(1) as u8);
     }
     let root = temp.path();
-    let commits = generate(root, count);
+    generate(root, count, commits);
     let git = ShellGit::new(root);
     let workspace = Workspace::new(root);
     let items = workspace.load_items().unwrap().unwrap();
@@ -88,6 +99,14 @@ fn main() -> ExitCode {
             report.commits.is_empty(),
             "oldest trailers must be outside the log window"
         );
+    });
+    measure("show --all-history", runs, || {
+        let report = show::build(&oldest, Some(&items), &scan.anchors, &git, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(report.status, Status::Done);
+        assert_eq!(report.commits.len(), 2);
+        assert_eq!(report.commits[1].subject, "add pay-0000");
     });
     measure("ls --done", runs, || {
         let history = ItemsHistory::read(&git, None).unwrap();
@@ -122,7 +141,7 @@ fn measure(label: &str, runs: usize, mut operation: impl FnMut()) {
     println!("  {label:<12} {median:>9.1?}");
 }
 
-fn generate(root: &Path, count: usize) -> usize {
+fn generate(root: &Path, count: usize, total: usize) {
     let git = |args: &[&str]| {
         let mut cmd = Command::new("git");
         cmd.current_dir(root).args(args);
@@ -167,8 +186,7 @@ fn generate(root: &Path, count: usize) -> usize {
         );
         writeln!(input, "D TONKA/{id}").unwrap();
     }
-    // Keep the first closure beyond the default log window even for small runs.
-    while commits < DEFAULT_HISTORY + 1 {
+    while commits < total - 1 {
         commit(&mut input, &mut commits, "unrelated");
     }
     commit(
@@ -204,7 +222,6 @@ fn generate(root: &Path, count: usize) -> usize {
     let actual = git(&["rev-list", "--count", "HEAD"]).output().unwrap();
     assert_eq!(
         String::from_utf8_lossy(&actual.stdout).trim(),
-        commits.to_string()
+        total.to_string()
     );
-    commits
 }

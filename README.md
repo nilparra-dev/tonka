@@ -223,12 +223,18 @@ would adopt 1 item in 1 file
 If you open and close an item on the same branch, a squash drops both changes to `TONKA/<id>`. Before merging, run this on the feature branch after committing the closure:
 
 ```text
-$ tonka show auth-7f3k --trailers
+$ tonka review --base main --trailers
 Work: auth-7f3k
 Work-Closed: auth-7f3k  Passkey login
+$ tonka review --base main --trailers --json
+{"schema":1,"trailers":["Work: auth-7f3k","Work-Closed: auth-7f3k  Passkey login"]}
 ```
 
-Paste both lines as the last paragraph of the final squash commit message, one per line and separated from the body by a blank line. Repeat for each item that would disappear. A regular merge keeps the original commits and needs no extra trailer. Tonka cannot reconstruct text that never reached the final history.
+Paste the entire text output as the last paragraph of the squash commit message. Leave a blank line before the block and none between pairs. For just one item, use `tonka show auth-7f3k --trailers`.
+
+The export reads committed history through `HEAD`, even with local changes. It prints one pair per ID in order. It skips open items and items already present at the merge base, since the squash records their deletion. If nothing would disappear, stdout is empty and the JSON `trailers` list is empty. A regular merge keeps the original commits.
+
+Use the actual target branch as `--base`. A missing Git repository, an invalid base or `--limit` with `--trailers` gives exit code 2.
 
 ### For coding agents
 

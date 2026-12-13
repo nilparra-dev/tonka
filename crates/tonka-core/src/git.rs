@@ -121,6 +121,9 @@ pub trait Git {
     /// The merge base of `HEAD` and `rev`.
     fn merge_base(&self, rev: &str) -> Result<Option<String>>;
 
+    /// Tracked paths under `dir` at a committed revision.
+    fn tree_paths(&self, rev: &str, dir: &str) -> Result<Vec<String>>;
+
     /// A zero-context diff from `rev` to the working tree, or between two
     /// commits when `rev` is a range such as `abc123..HEAD`.
     fn diff_from(&self, rev: &str) -> Result<String>;
@@ -469,6 +472,12 @@ impl Git for ShellGit {
             .stdout_if_ok(&["merge-base", "HEAD", rev])?
             .map(|out| out.trim().to_owned())
             .filter(|hash| !hash.is_empty()))
+    }
+
+    fn tree_paths(&self, rev: &str, dir: &str) -> Result<Vec<String>> {
+        let paths =
+            self.stdout_or_error(&["ls-tree", "-r", "-z", "--name-only", rev, "--", dir])?;
+        Ok(paths.split_terminator('\0').map(str::to_owned).collect())
     }
 
     fn diff_from(&self, rev: &str) -> Result<String> {

@@ -39,6 +39,11 @@ pub fn resolve_base(git: &dyn Git, base: Option<&str>) -> Result<String> {
     ))
 }
 
+pub(crate) fn merge_base(git: &dyn Git, base: &str) -> Result<String> {
+    git.merge_base(base)?
+        .ok_or_else(|| Error::invalid(format!("HEAD and {base} have no common ancestor")))
+}
+
 /// The lines changed between the merge base of `HEAD` and `base` and the
 /// working tree, plus untracked files. Also returns the merge base, so the
 /// caller can check the commits after it.
@@ -53,9 +58,7 @@ pub fn changed_since_with_diff(
     base: &str,
     root: &Path,
 ) -> Result<(String, String, ChangedLines)> {
-    let merge_base = git
-        .merge_base(base)?
-        .ok_or_else(|| Error::invalid(format!("HEAD and {base} have no common ancestor")))?;
+    let merge_base = merge_base(git, base)?;
     let diff = git.diff_from(&merge_base)?;
     let mut changed = ChangedLines::from_diff(&diff, git.untracked_files()?);
     read_binary_text(git, root, &merge_base, &mut changed)?;
@@ -68,9 +71,7 @@ pub(crate) fn committed_since(
     git: &dyn Git,
     base: &str,
 ) -> Result<(String, tempfile::TempDir, ChangedLines)> {
-    let merge_base = git
-        .merge_base(base)?
-        .ok_or_else(|| Error::invalid(format!("HEAD and {base} have no common ancestor")))?;
+    let merge_base = merge_base(git, base)?;
     let diff = git.diff_from(&format!("{merge_base}..HEAD"))?;
     let mut changed = ChangedLines::from_diff(&diff, []);
     let mut paths = changed.paths();

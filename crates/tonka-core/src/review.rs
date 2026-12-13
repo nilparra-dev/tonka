@@ -82,6 +82,35 @@ impl ItemChange {
     }
 }
 
+/// Returns closures a squash would lose, sorted by ID.
+pub fn squash_items(git: &dyn Git, base: Option<&str>) -> Result<Vec<Item>> {
+    let base = check::with_shallow_hint(git, changes::resolve_base(git, base))?;
+    let merge_base = check::with_shallow_hint(git, changes::merge_base(git, &base))?;
+    let commits: HashSet<_> = git
+        .log(Some(&format!("{merge_base}..HEAD")), None)?
+        .into_iter()
+        .map(|commit| commit.hash)
+        .collect();
+    if commits.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    // HEAD keeps open items. A deletion relative to the merge base survives
+    // in the squash diff itself.
+    let excluded = git
+        .tree_paths(&merge_base, FILE_NAME)?
+        .into_iter()
+        .chain(git.tree_paths("HEAD", FILE_NAME)?)
+        .filter_map(|path| crate::items::item_id_from_path(&path))
+        .collect();
+    Ok(ItemsHistory::read(git, None)?
+        .closed_items(&excluded)
+        .into_iter()
+        .filter(|closed| commits.contains(&closed.hash))
+        .map(|closed| closed.item)
+        .collect())
+}
+
 /// Reviews the current branch against `options.base`.
 pub fn build(workspace: &Workspace, git: &dyn Git, options: Options<'_>) -> Result<Report> {
     let base = check::with_shallow_hint(git, changes::resolve_base(git, options.base))?;

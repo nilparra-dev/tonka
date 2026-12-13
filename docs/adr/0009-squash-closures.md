@@ -9,7 +9,7 @@ A feature branch can create and close an item before reaching the default branch
 
 ## Decision
 
-After committing the closure, run `tonka show <id> --trailers` on the feature branch. Put the output in the trailer block of the final squash commit:
+After committing the closures, run `tonka review --base <target> --trailers` on the feature branch. It exports one pair per ID in sorted order for closures that a squash would lose. It ignores local changes, items still open at `HEAD` and items already present at the merge base. Use `tonka show <id> --trailers` for a single item. Put the output in the trailer block of the final squash commit:
 
 ```text
 Work: auth-7f3k

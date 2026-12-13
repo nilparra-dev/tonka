@@ -103,6 +103,7 @@ enum Command {
     },
     /// Review a branch, including local changes and untracked files.
     Review {
+        // TODO(review-fxax): Export closures the squash would lose.
         /// Branch or commit to compare against. Defaults to the repository's
         /// default branch.
         #[arg(long, value_name = "REF")]

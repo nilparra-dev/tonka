@@ -31,7 +31,7 @@ In priority order. When two of them conflict, the higher one wins.
 
 ## Prior art
 
-We looked at what exists in late 2026. Each tool covers one part of the problem and none of them connect the parts.
+These comparisons record the trade-offs behind the original design. Check the projects' current documentation before relying on a feature comparison.
 
 | Area | Tools | What they get right | What's missing for us |
 |---|---|---|---|
@@ -41,7 +41,7 @@ We looked at what exists in late 2026. Each tool covers one part of the problem 
 | Spec-driven development | Spec Kit, OpenSpec, Kiro, BMAD | A clear flow from proposal to tasks to code. | A lot of ceremony, and specs drift from the code because nothing checks where they were implemented. |
 | Code graphs over MCP | Code Atlas, Codebase-Memory, CodeGraph | Agents query structure instead of grepping. | Know nothing about tasks or features. |
 | Requirements tracing | OpenFastTrace, sphinx-needs | Tags in code point to requirements, and a report shows coverage. This is the closest idea to ours. | Built for safety-critical projects, too heavy for everyday use. |
-| Repo context | Nested AGENTS.md | A cross-tool standard. | A 2026 ETH Zurich study reportedly found README-style AGENTS.md files slightly hurt agents and raised token use by more than 20%. We have not checked the paper itself. Either way, context should be minimal. |
+| Repo context | Nested AGENTS.md | A cross-tool standard. | [Gloaguen et al.](https://www.sri.inf.ethz.ch/publications/gloaguen2026agentsmd) reported over 20% higher inference costs with context files in their experiments. Tonka keeps the project instructions short and loads the workflow on demand. |
 
 [GitLens](https://help.gitkraken.com/gitlens/gitlens-docs-home/) links lines to commits, issues and PRs. [TickGit](https://github.com/augmentable-dev/tickgit) follows TODOs through git history. `tonka` links anchors, local item files and commit trailers in a CLI that works offline. A `Work:` trailer describes a commit. On its own it cannot attribute individual lines to different tasks within that commit.
 
@@ -320,7 +320,7 @@ Homebrew, Scoop or winget and an npm wrapper are future options. The npm name `t
 
 ### Editor support
 
-Before any LSP, document the regex for TODO Tree and similar extensions so anchors are highlighted in the editor. An LSP (hover and go-to-definition on IDs) waits until people ask for it.
+[TODO Tree settings](CONTRIBUTING.md#todo-tree) highlight anchors in VS Code. An LSP for hover and go-to-definition on IDs can wait until people ask for it.
 
 ## Alternatives considered
 
@@ -339,7 +339,7 @@ Before any LSP, document the regex for TODO Tree and similar extensions so ancho
 
 1. **Walking skeleton.** Done. Items directory with a version header, anchor scanner, `new`, `show` and `lint`, running in the CI of the `tonka` repo.
 2. **Daily use.** Done. `ls`, `done`, trailers in `show`, `hook install`, `help agents`, `lint --changed` and `--format github`.
-3. **Adoption.** In progress. Native candidates include the agent skill. Public releases, package managers, a pre-commit hook and a CI example for other projects are still pending.
+3. **Adoption.** In progress. Native candidates include the agent skill. The website and [CI example for other projects](CONTRIBUTING.md#github-actions-for-other-repositories) cover the first task and pull request. Public releases, package managers and a pre-commit hook are still pending.
 4. **Only if people ask.** A thin MCP wrapper, an LSP, sync with GitHub Issues, a scan cache.
 
 ## Open questions
@@ -350,7 +350,6 @@ Before any LSP, document the regex for TODO Tree and similar extensions so ancho
 ## To verify before relying on it
 
 - That hosted PR merges use the same line-based merge as local git. The adjacent conflicts that killed the single-file format were reproduced locally and are covered by tests; the per-item layout does not depend on any merge driver.
-- The ETH Zurich AGENTS.md study cited in prior art.
 - Check the public use of the Tonka name before launch. An available package name does not settle trademark rights.
 - Current details of every prior-art project. Most come from blogs and third-party listings, not official docs. Beads, for example, has moved to Dolt and to a new GitHub organization.
 

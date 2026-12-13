@@ -1,0 +1,22 @@
+---
+import Site from "../components/Site.astro";
+import glance from "../../../brand/logo/glance-light.svg?url";
+---
+
+<Site title="Page not found · Tonka" description="This page does not exist. Return to Tonka or open the documentation." notFound>
+  <main>
+    <img src={glance} width="96" height="72" alt="" />
+    <code>404</code>
+    <h1>Page not found.</h1>
+    <nav aria-label="Go to">
+      <a href="/">Back to Tonka</a>
+      <a href="/docs/">Open the docs</a>
+    </nav>
+  </main>
+</Site>
+
+<style>
+  main { gap: 1.5rem; }
+  code { color: var(--tonka-secondary); }
+  a { text-decoration: underline; text-underline-offset: .25em; }
+</style>

@@ -79,7 +79,7 @@ Use the [standalone SVG](motion/glance.svg) for the web. It includes the Commit 
 | 4.6 to 5.6 s | Hold the ID still and blink the cursor. |
 | 5.6 to 8 s | Close the parentheses, smile briefly with both eyes and return to the original pose. |
 
-In the product demo, tie each movement to a change in the code. Keep the favicon and repository avatar still. With reduced motion, the landing page still plays the demo but softens the bounce and impact effects. Pause the demo to show the static mark.
+In the product demo, tie each movement to a change in the code. Keep the favicon and repository avatar still. With reduced motion, start with the static mark. The play button starts the demo with softer bounce and impact effects. The line trace works without playback.
 
 ## The landing page
 

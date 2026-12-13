@@ -61,6 +61,8 @@ jobs:
           mkdir unpack bin repo
           tar -xzf "$archive" -C unpack
           test -s unpack/LICENSE
+          grep -Fxq "Third-party notices for Tonka ($TARGET)" unpack/THIRD-PARTY-NOTICES.txt
+          grep -Fq '### LICENSE-WHATWG' unpack/THIRD-PARTY-NOTICES.txt
           grep -Fq 'tonka help agents' unpack/skills/tonka/SKILL.md
           binary=tonka
           if [[ "$RUNNER_OS" == Windows ]]; then binary=tonka.exe; fi

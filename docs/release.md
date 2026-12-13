@@ -5,9 +5,17 @@ Run the [CI workflow](../.github/workflows/ci.yml) manually on the candidate bra
 ## Check the archives
 
 1. Check the Rust, MSRV, web, package and performance results. Confirm that all six native builds and all six install jobs passed for the same revision. The target names and extraction commands are in [installation](install.md).
-2. Each install job checks the archive checksum, license, agent skill and `tonka --version`. It replaces the installed copy with the same build, then removes the executable and checks that project data remains.
+2. Each install job checks the archive checksum, license, third-party notices, agent skill and `tonka --version`. It replaces the installed copy with the same build, then removes the executable and checks that project data remains.
 3. The unpacked binary also creates and closes a task on a feature branch. The job merges that branch normally and squashes it separately with `review --trailers`. A fresh single-branch clone of each result must recover the title with `show`, `resume` and `why`. A commit that reintroduces the closed anchor must fail `lint --changed` with exit code 1 and the correct line.
 4. Test an actual version change separately. In an isolated directory, create and commit an item and an anchor with the previous binary. Replace it with the candidate. Check `show`, `lint` and `git status --porcelain`, then create and commit a second item. Restore the previous binary, verify both titles and the original anchor, and reinstall the candidate. Record both revisions. A development build is not a previous public release.
+
+## Check dependency notices
+
+Each crate includes a copy of the root `LICENSE`. Keep all three copies identical.
+Native archives also include `THIRD-PARTY-NOTICES.txt`. The [packaging script](../scripts/package.sh)
+uses Python 3 to collect license and notice files from the target's Cargo dependencies,
+including build dependencies. When changing dependencies, check the generated notices
+against the upstream packages for additional terms or files outside the crate root.
 
 ## Reproduce the measurements
 

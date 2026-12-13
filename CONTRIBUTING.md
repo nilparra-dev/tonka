@@ -97,8 +97,7 @@ Cloudflare Workers Builds deploys the `tonka` Worker from `main`. Set the root t
 `npx wrangler deploy`. Leave branch previews off and `TONKA_PAGES` unset. Changes
 under `docs/` and `brand/` also affect the build.
 
-[Wrangler](web/wrangler.jsonc) serves only `web/dist` on `tonka.udyat.dev`. The website
-is public even when the source repository is private. Import public guides explicitly
+[Wrangler](web/wrangler.jsonc) serves only `web/dist` on `tonka.udyat.dev`. Import public guides explicitly
 in the docs route rather than copying the entire `docs/` directory.
 
 After building, run `npx wrangler deploy --dry-run` in `web/` to check the upload
@@ -110,7 +109,7 @@ Deployments tab and revert the change through a PR before the next deployment.
 
 Save this as `.github/workflows/tonka.yml` in a project that uses Tonka. It checks the PR head against the event's base commit, even when the target isn't the default branch. Full history lets Tonka find the merge base and verify old IDs.
 
-The install step builds from source. While `nilparra-dev/tonka` is private, change `runs-on` to a trusted runner with read access to that repository. A standard hosted runner with only the consuming repository's `GITHUB_TOKEN` can't fetch it. Don't put credentials in the workflow or expose them to untrusted PRs.
+The install step pins Tonka to the release tag. Update the tag when you upgrade the CLI.
 
 ```yaml
 name: Tonka
@@ -123,7 +122,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo install --locked --git https://github.com/nilparra-dev/tonka
+      - run: cargo install --locked --git https://github.com/nilparra-dev/tonka --tag v0.1.0-rc.1
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha }}

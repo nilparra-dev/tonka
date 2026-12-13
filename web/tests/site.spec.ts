@@ -7,13 +7,30 @@ test("copy the command shown in the guide, or select it if clipboard access fail
   await copy.click();
   await expect(page.getByRole("status")).toHaveText("Copied");
   const command = await page.evaluate(() => navigator.clipboard.readText());
-  expect(command).toMatch(/^cargo install --locked --git https:\/\/github\.com\/nilparra-dev\/tonka$/);
+  expect(command).toBe("cargo install --locked --git https://github.com/nilparra-dev/tonka --tag v0.1.0-rc.1");
   await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: undefined }));
   await copy.click();
   await expect(page.getByRole("status")).toHaveText("Select and copy the command");
   expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(command);
   await page.getByRole("link", { name: "Docs" }).click();
   await expect(page.locator("pre").first()).toHaveText(command);
+});
+
+test("the download link offers matching archives and checksums for six targets", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Download" }).click();
+  await expect(page.locator("#prebuilt-candidates")).toBeInViewport();
+  const urls = await page.locator('article a[href*="/releases/download/"]').evaluateAll(
+    links => links.map(link => link.getAttribute("href"))
+  );
+  const base = "https://github.com/nilparra-dev/tonka/releases/download/v0.1.0-rc.1/tonka-0.1.0-rc.1";
+  for (const os of ["pc-windows-msvc", "unknown-linux-gnu", "apple-darwin"]) {
+    for (const arch of ["x86_64", "aarch64"]) {
+      const archive = `${base}-${arch}-${os}.tar.gz`;
+      expect(urls).toContain(archive);
+      expect(urls).toContain(`${archive}.sha256`);
+    }
+  }
 });
 
 test("playback, sound and trace keep their state across a tab change", async ({ page }) => {

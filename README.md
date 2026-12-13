@@ -35,13 +35,15 @@ The task file is gone. Git still has the [change](https://github.com/nilparra-de
 
 ## Install
 
-Tonka is a [release candidate](CHANGELOG.md). With Git, Rust 1.88 or newer and read access to this repository:
+[Download Tonka 0.1.0-rc.1](docs/install.md#prebuilt-candidates) for Windows, macOS or Linux. You need Git to trace changes.
+
+To build the same release with Rust 1.88 or newer:
 
 ```sh
-cargo install --locked --git https://github.com/nilparra-dev/tonka
+cargo install --locked --git https://github.com/nilparra-dev/tonka --tag v0.1.0-rc.1
 ```
 
-For a local build or a prebuilt candidate for Windows, macOS or Linux, see [installation](docs/install.md).
+Check `tonka --version`, then follow the [quickstart](https://tonka.udyat.dev/docs/).
 
 ## Try it on Tonka
 

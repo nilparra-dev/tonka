@@ -103,7 +103,6 @@ enum Command {
     },
     /// Review a branch, including local changes and untracked files.
     Review {
-        // TODO(review-fxax): Export closures the squash would lose.
         /// Branch or commit to compare against. Defaults to the repository's
         /// default branch.
         #[arg(long, value_name = "REF")]
@@ -111,6 +110,9 @@ enum Command {
         /// Compare the merge base to HEAD only, ignoring local changes.
         #[arg(long)]
         committed: bool,
+        /// Print trailer pairs for committed closures a squash would lose.
+        #[arg(long, conflicts_with = "limit")]
+        trailers: bool,
         /// Print at most N entries in each list. Use zero for counts only.
         #[arg(long, value_name = "N")]
         limit: Option<usize>,
@@ -357,7 +359,7 @@ fn run(cli: Cli) -> Result<ExitCode, Error> {
                     .ok_or_else(|| Error::Invalid(format!(
                         "no recorded closure for {id}, run this on the branch that committed the deletion"
                     )))?;
-                return Ok(emit(&output::closure_trailers(&closed.item, json)));
+                return Ok(emit(&output::closure_trailers(&[closed.item], json)));
             }
             let scan = workspace.scan();
             warn(&scan.warnings);
@@ -379,8 +381,13 @@ fn run(cli: Cli) -> Result<ExitCode, Error> {
         Command::Review {
             base,
             committed,
+            trailers,
             limit,
         } => {
+            if trailers {
+                let items = review::squash_items(&git, base.as_deref())?;
+                return Ok(emit(&output::closure_trailers(&items, json)));
+            }
             let report = review::build(
                 &workspace,
                 &git,

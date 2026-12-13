@@ -34,7 +34,8 @@ An ID is an area, a dash and four lowercase Crockford base32 characters, like `a
    A commit that touches several items can carry several `Work:` lines in the same trailer block; a blank line between them leaves only the last visible to tonka.
 3. Delete each anchor once its step is done. The remaining anchors show what is left.
 4. Close the item with `tonka done <id>` once no anchors are left and the item text is committed. Commit the deletion with the implementation when committing is in scope. If the item is new or edited and you cannot commit it, leave it open and tell the user. Don't use `--discard` unless the user asks to discard the uncommitted text.
-5. `pending` means the deletion has not been committed. `resume` still has the text from HEAD. If the branch both opened and closed the item and will be squashed, run `tonka show <id> --trailers` on that branch after committing the closure. Put both output lines in the trailer block of the final squash commit message.
+5. `pending` means the deletion has not been committed. `resume` still has the text from HEAD.
+6. Before a squash, commit the closures and run `tonka review --base <target> --trailers` on the feature branch. Put the entire output in one trailer block at the end of the squash message. It skips open items and deletions already visible against the merge base. For a single item, use `tonka show <id> --trailers`.
 
 ## Planning new work
 

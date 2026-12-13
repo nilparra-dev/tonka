@@ -107,6 +107,7 @@ An id is an area, a dash and 4 characters, like auth-7f3k.
 tonka show <id> [--limit N]  title, description, anchors (file:line), commits
 tonka why <file:line>        items linked to the commit; --explain checks line anchors
 tonka review [--base REF]    includes local changes; --committed for HEAD only
+tonka review --trailers      export the closures a squash would lose against --base REF
 tonka resume [id]            title, description, anchors and commits; --limit N
 tonka near <path[:line]>     items anchored in the file and commits that touched it
 tonka adopt [path]           plain TODOs in comments to items; --area A; --write
@@ -127,8 +128,8 @@ Use --limit N with near and review, or --limit 0 for counts only.
 Commit the item with its `TODO(<id>): <step>` comments. Remove each comment
 when its step is done. A closure is pending until you commit the deletion.
 On a branch named <id>-topic, tonka hook install adds the trailer to commits.
-For a squash that drops the item file, include both lines from
-`tonka show <id> --trailers` in the final commit message.
+Before a squash, put the output of `tonka review --base REF --trailers`
+in one trailer block. Use `tonka show <id> --trailers` for a single item.
 ";
 
 pub fn new_item(item: &Item, as_json: bool) -> String {
@@ -721,13 +722,18 @@ fn anchor_label(anchor: &Anchor) -> String {
     }
 }
 
-pub fn closure_trailers(item: &Item, as_json: bool) -> String {
-    let work = format!("Work: {}", item.id);
-    let closed = format!("Work-Closed: {item}");
+pub fn closure_trailers(items: &[Item], as_json: bool) -> String {
+    let lines = items
+        .iter()
+        .flat_map(|item| [format!("Work: {}", item.id), format!("Work-Closed: {item}")]);
     if as_json {
-        return to_line(json!({ "schema": SCHEMA, "trailers": [work, closed] }));
+        return to_line(json!({ "schema": SCHEMA, "trailers": lines.collect::<Vec<_>>() }));
     }
-    format!("{work}\n{closed}\n")
+    let mut out = String::new();
+    for line in lines {
+        let _ = writeln!(out, "{line}");
+    }
+    out
 }
 
 pub fn done(item: &Item, as_json: bool) -> String {

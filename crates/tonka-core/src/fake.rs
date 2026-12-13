@@ -81,6 +81,18 @@ impl Git for FakeGit {
         Ok(self.merge_base.clone())
     }
 
+    fn tree_paths(&self, rev: &str, dir: &str) -> Result<Vec<String>> {
+        let prefix = format!("{rev}:");
+        let directory = format!("{dir}/");
+        Ok(self
+            .files
+            .keys()
+            .filter_map(|key| key.strip_prefix(&prefix))
+            .filter(|path| path.starts_with(&directory))
+            .map(str::to_owned)
+            .collect())
+    }
+
     fn diff_from(&self, _rev: &str) -> Result<String> {
         Ok(self.diff.clone())
     }

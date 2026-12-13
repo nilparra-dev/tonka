@@ -6,11 +6,11 @@
 //! cargo run --release -p tonka-core --example perf -- --files 100000
 //! ```
 //!
-//! Exits with 1 when a measurement is over the budget in DESIGN.md.
+//! Exits with 1 when a warm median reaches the budget in DESIGN.md.
 
 use std::fs;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, ExitCode};
 use std::time::{Duration, Instant};
 
 use tonka_core::check;
@@ -21,7 +21,7 @@ use tonka_core::items::README_CONTENT;
 use tonka_core::show;
 use tonka_core::workspace::Workspace;
 
-fn main() {
+fn main() -> ExitCode {
     let files = parse_files();
     let dir = tempfile::tempdir().expect("a temporary directory");
     let root = dir.path();
@@ -32,20 +32,21 @@ fn main() {
     let git = ShellGit::new(root);
     let id = Id::parse("perf-ny7x").unwrap();
 
-    let start = Instant::now();
-    let items = workspace.load_items().expect("items").expect("TONKA/");
-    let scan = workspace.scan();
-    let report = show::build(
-        &id,
-        Some(&items),
-        &scan.anchors,
-        &git,
-        Some(DEFAULT_HISTORY),
-    )
-    .expect("show")
-    .expect("the benchmark item is open");
-    let show_time = start.elapsed();
-    assert_eq!(report.anchors.len(), files.div_ceil(1000));
+    let (show_time, ()) = median(|| {
+        let items = workspace.load_items().expect("items").expect("TONKA/");
+        let scan = workspace.scan();
+        assert!(scan.warnings.is_empty(), "{:?}", scan.warnings);
+        let report = show::build(
+            &id,
+            Some(&items),
+            &scan.anchors,
+            &git,
+            Some(DEFAULT_HISTORY),
+        )
+        .expect("show")
+        .expect("the benchmark item is open");
+        assert_eq!(report.anchors.len(), files.div_ceil(1000));
+    });
 
     // Make the working tree differ from HEAD so lint --changed has work.
     fs::write(
@@ -54,25 +55,23 @@ fn main() {
     )
     .expect("write a changed file");
 
-    let start = Instant::now();
-    let lint = check::run(
-        &workspace,
-        &git,
-        check::Options {
-            changed: true,
-            base: None,
-            all_history: false,
-        },
-    )
-    .expect("lint --changed");
-    let lint_time = start.elapsed();
-
-    assert!(lint.problems.is_empty(), "{:?}", lint.problems);
-    assert!(lint.incomplete_history.is_none());
-    assert_eq!(lint.changed_paths, 1, "the benchmark change is missing");
-    assert_eq!(lint.anchors, 1, "expected only the changed file's anchor");
-
-    let timings = &lint.timings;
+    let (lint_time, timings) = median(|| {
+        let lint = check::run(
+            &workspace,
+            &git,
+            check::Options {
+                changed: true,
+                base: None,
+                all_history: false,
+            },
+        )
+        .expect("lint --changed");
+        assert!(lint.problems.is_empty(), "{:?}", lint.problems);
+        assert!(lint.incomplete_history.is_none());
+        assert_eq!(lint.changed_paths, 1, "the benchmark change is missing");
+        assert_eq!(lint.anchors, 1, "expected only the changed file's anchor");
+        lint.timings
+    });
     let factor = if cfg!(windows) { 1.5 } else { 1.0 };
     let base_show = if files <= 10_000 {
         Duration::from_millis(300)
@@ -87,7 +86,7 @@ fn main() {
     let show_budget = Duration::from_secs_f64(base_show.as_secs_f64() * factor);
     let lint_budget = Duration::from_secs_f64(base_lint.as_secs_f64() * factor);
 
-    println!("files: {files}");
+    println!("files: {files}, median of 5 warm runs");
     println!(
         "show:          {:>8.1?}  budget {:>8.1?}",
         show_time, show_budget
@@ -107,12 +106,24 @@ fn main() {
         "  scan {:.1?}, rules {:.1?}, filter {:.1?}, log {:.1?}, known {:.1?}, trailers {:.1?}",
         timings.scan, timings.rules, timings.filter, timings.log, timings.known, timings.trailers
     );
-    println!("anchors: {}", lint.anchors);
-
-    if show_time > show_budget || lint_time > lint_budget {
+    if show_time >= show_budget || lint_time >= lint_budget {
         eprintln!("over budget");
-        std::process::exit(1);
+        return ExitCode::FAILURE;
     }
+    ExitCode::SUCCESS
+}
+
+// Keep the stage breakdown from the run that produced the median.
+fn median<T>(mut operation: impl FnMut() -> T) -> (Duration, T) {
+    operation();
+    let mut samples = std::array::from_fn::<_, 5, _>(|_| {
+        let start = Instant::now();
+        let result = operation();
+        (start.elapsed(), result)
+    });
+    samples.sort_unstable_by_key(|sample| sample.0);
+    let [_, _, middle, _, _] = samples;
+    middle
 }
 
 fn parse_files() -> usize {

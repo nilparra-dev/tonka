@@ -60,6 +60,8 @@ cargo run --locked --quiet -p tonka -- review --base origin/main
 
 `review` reports unlinked commits but exits 0. Use `lint` for pass/fail. [CI](.github/workflows/ci.yml) also tests Rust 1.88 and runs `cargo package --workspace --locked` on Linux.
 
+Before tagging a candidate, run the [release checks](docs/release.md). A pull request tests three native archives. A manual run also checks the other three architectures and measures performance.
+
 For site changes, use Node 24 and run:
 
 ```sh

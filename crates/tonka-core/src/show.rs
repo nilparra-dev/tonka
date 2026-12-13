@@ -12,6 +12,8 @@ use crate::scan::Anchor;
 pub enum Status {
     /// In the items directory.
     Open,
+    /// Deleted locally, but the deletion has not been committed.
+    Pending,
     /// Not in the items directory, but found in its git history.
     Done,
     /// Not in the items directory or its history, but anchors or commits use it.
@@ -22,10 +24,22 @@ impl Status {
     pub fn as_str(self) -> &'static str {
         match self {
             Status::Open => "open",
+            Status::Pending => "pending",
             Status::Done => "done",
             Status::Unknown => "unknown",
         }
     }
+}
+
+pub(crate) fn local_item(items: Option<&Items>, id: &Id) -> Option<(Status, Item)> {
+    let items = items?;
+    if let Some(item) = items.get(id) {
+        return Some((Status::Open, item.clone()));
+    }
+    items
+        .pending
+        .get(id)
+        .map(|item| (Status::Pending, item.clone()))
 }
 
 #[derive(Clone, Debug)]
@@ -58,8 +72,8 @@ pub fn build(
         .filter(|c| c.work.iter().any(|w| w == id.as_str()))
         .collect();
 
-    let (status, item, closed) = match items.and_then(|items| items.get(id)) {
-        Some(item) => (Status::Open, Some(item.clone()), None),
+    let (status, item, closed) = match local_item(items, id) {
+        Some((status, item)) => (status, Some(item), None),
         None => match ItemsHistory::read_item(git, id)?.closed_item(id) {
             Some(closed) => (Status::Done, Some(closed.item.clone()), Some(closed)),
             None => (Status::Unknown, None, None),

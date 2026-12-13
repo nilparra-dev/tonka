@@ -187,7 +187,9 @@ fn resolve(git: &dyn Git, items: Option<&Items>, found: Vec<(Id, Evidence)>) -> 
     let missing: Vec<&Id> = found
         .iter()
         .map(|(id, _)| id)
-        .filter(|id| !items.is_some_and(|items| items.contains(id)))
+        .filter(|id| {
+            !items.is_some_and(|items| items.contains(id) || items.pending.contains_key(*id))
+        })
         .take(2)
         .collect();
     let history = match missing.as_slice() {
@@ -199,8 +201,8 @@ fn resolve(git: &dyn Git, items: Option<&Items>, found: Vec<(Id, Evidence)>) -> 
     Ok(found
         .into_iter()
         .map(|(id, evidence)| {
-            let (status, item) = match items.and_then(|items| items.get(&id)) {
-                Some(item) => (Status::Open, Some(item.clone())),
+            let (status, item) = match crate::show::local_item(items, &id) {
+                Some((status, item)) => (status, Some(item)),
                 None => match history
                     .as_ref()
                     .and_then(|history| history.closed_item(&id))

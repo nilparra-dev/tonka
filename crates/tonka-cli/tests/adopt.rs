@@ -570,12 +570,39 @@ fn adopt_a_read_only_source_rolls_everything_back() {
 }
 
 #[test]
-fn adopt_skips_binary_files_with_a_warning() {
+#[cfg(windows)]
+fn adopt_refuses_to_write_when_a_source_cannot_be_read() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let repo = Repo::git_init();
+    repo.write("app.rs", "// TODO: adopt me\n");
+    repo.write("locked.rs", "// TODO: hidden\n");
+    write_bytes(&repo, "font.woff", b"\0font");
+    let _locked = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(repo.path().join("locked.rs"))
+        .unwrap();
+
+    let preview = repo.tonka(&["adopt"]);
+    assert_eq!(preview.code, 0, "{}", preview.stderr);
+    assert!(preview.stderr.contains("locked.rs"));
+    assert!(preview.stderr.contains("skipped 1 binary file"));
+    let write = repo.tonka(&["adopt", "--write"]);
+    assert_eq!(write.code, 2, "{}", write.stderr);
+    assert!(write.stderr.contains("locked.rs"));
+    assert!(repo.item_ids().is_empty());
+    assert_eq!(repo.read("app.rs"), "// TODO: adopt me\n");
+}
+
+#[test]
+fn adopt_summarizes_binary_skips_separately_from_warnings() {
     let repo = Repo::git_init();
     repo.write("src/app.ts", "// TODO: adopt me\n");
     let binary = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01];
     write_bytes(&repo, "assets/logo.png", &binary);
-    let warning = "tonka: warning: assets/logo.png: binary file";
+    write_bytes(&repo, "assets/font.woff", b"\0font");
+    write_bytes(&repo, "bad.rs", &[0x80]);
 
     let dry = repo.tonka(&["adopt"]);
     assert_eq!(dry.code, 0, "{}", dry.stderr);
@@ -583,13 +610,22 @@ fn adopt_skips_binary_files_with_a_warning() {
         dry.stdout.lines().next().unwrap(),
         "would adopt 1 item in 1 file"
     );
-    assert!(dry.stderr.contains(warning), "{}", dry.stderr);
+    assert!(
+        dry.stderr.contains("skipped 2 binary files"),
+        "{}",
+        dry.stderr
+    );
+    assert!(!dry.stderr.contains("assets/"));
+    assert!(dry.stderr.contains("warning: bad.rs: not valid UTF-8"));
+    assert!(repo.item_ids().is_empty());
+    assert_eq!(repo.read("src/app.ts"), "// TODO: adopt me\n");
 
     // A binary file is a skip, not a scan failure: `--write` still applies
     // the readable file.
-    let run = repo.tonka(&["adopt", "--write"]);
+    let run = repo.tonka(&["adopt", "--write", "--verbose"]);
     assert_eq!(run.code, 0, "{}", run.stderr);
-    assert!(run.stderr.contains(warning), "{}", run.stderr);
+    assert!(run.stderr.contains("assets/logo.png"));
+    assert!(run.stderr.contains("assets/font.woff"));
     assert_eq!(
         run.stdout.lines().next().unwrap(),
         "adopted 1 item in 1 file"
@@ -602,6 +638,11 @@ fn adopt_skips_binary_files_with_a_warning() {
     );
     assert!(repo.has_item(&items[0].0));
     assert_eq!(read_bytes(&repo, "assets/logo.png"), binary);
+    let again = repo.tonka(&["adopt", "--write", "--json"]);
+    assert_eq!(again.code, 0, "{}", again.stderr);
+    let doc: Value = serde_json::from_str(&again.stdout).unwrap();
+    assert_eq!(doc["items"], serde_json::json!([]));
+    assert_eq!(repo.item_ids(), [items[0].0.clone()]);
 }
 
 #[test]

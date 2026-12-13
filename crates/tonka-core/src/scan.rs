@@ -83,7 +83,7 @@ pub struct Scan {
 /// exclude, including hidden files, skipping `.git`, binary files and the
 /// `TONKA` directory.
 pub fn scan(root: &Path) -> Scan {
-    run_walker(root, |_| true)
+    run_walker(root, true, |_| true)
 }
 
 /// Scans only the given paths, relative to `root`. Used by `lint --changed`
@@ -96,6 +96,16 @@ pub fn scan(root: &Path) -> Scan {
 /// as a full scan, nested ignore files included, without reading unrelated
 /// directories.
 pub fn scan_paths(root: &Path, paths: &[String]) -> Scan {
+    scan_selected(root, paths, true)
+}
+
+/// A temporary copy of HEAD must not inherit exclusions from its parent
+/// directory or the local user's global Git configuration.
+pub(crate) fn scan_snapshot(root: &Path, paths: &[String]) -> Scan {
+    scan_selected(root, paths, false)
+}
+
+fn scan_selected(root: &Path, paths: &[String], local_ignores: bool) -> Scan {
     let items_prefix = format!("{FILE_NAME}/");
     let targets: HashSet<PathBuf> = paths
         .iter()
@@ -123,7 +133,7 @@ pub fn scan_paths(root: &Path, paths: &[String]) -> Scan {
         .filter(|path| path.is_dir())
         .cloned()
         .collect();
-    run_walker(root, move |entry| {
+    run_walker(root, local_ignores, move |entry| {
         let path = entry.path();
         entry.depth() == 0
             || targets.contains(path)
@@ -132,13 +142,15 @@ pub fn scan_paths(root: &Path, paths: &[String]) -> Scan {
     })
 }
 
-fn run_walker<F>(root: &Path, filter: F) -> Scan
+fn run_walker<F>(root: &Path, local_ignores: bool, filter: F) -> Scan
 where
     F: Fn(&DirEntry) -> bool + Send + Sync + 'static,
 {
     let mut builder = WalkBuilder::new(root);
     builder
         .hidden(false)
+        .parents(local_ignores)
+        .git_global(local_ignores)
         .require_git(false)
         .filter_entry(move |entry| {
             entry.file_name() != ".git" && entry.file_name() != FILE_NAME && filter(entry)

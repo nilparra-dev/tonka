@@ -64,6 +64,29 @@ fn text(lines: &[&str]) -> String {
 }
 
 #[test]
+fn near_limits_matches_and_reasons_after_ranking() {
+    let repo = mixed_repo();
+    let path = "src/auth/webauthn.ts";
+    let run = repo.tonka(&["near", path, "--limit", "1", "--json"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let doc = json_doc(&run.stdout);
+    assert_eq!(doc["totals"]["matches"], 2);
+    assert_eq!(doc["matches"].as_array().unwrap().len(), 1);
+    let found = match_entry(&doc, "auth-7f3k");
+    assert_eq!(found["totals"]["reasons"], 5);
+    assert_eq!(found["reasons"].as_array().unwrap().len(), 1);
+    assert_eq!(found["reasons"][0]["line"], 1);
+    let zero = repo.tonka(&["near", path, "--limit", "0", "--json"]);
+    let counts = json_doc(&zero.stdout);
+    assert_eq!(counts["matches"], json!([]));
+    assert_eq!(counts["totals"], doc["totals"]);
+    assert_eq!(
+        repo.tonka(&["near", path, "--limit", "0"]).stdout,
+        format!("{path}\nmatches 2\n")
+    );
+}
+
+#[test]
 fn near_explains_file_anchors_and_commits() {
     let repo = mixed_repo();
     let newest = short_hash(&repo, "HEAD");

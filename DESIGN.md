@@ -209,10 +209,10 @@ See [ADR-0003](docs/adr/0003-id-format.md).
 | `tonka ls [--area A] [--done] [--limit N]` | Lists open items with their anchor count. `--done` lists closed ones from git history |
 | `tonka show <id> [--limit N]` | Description, anchors and commits for one item. `--trailers` exports a committed closure for a squash |
 | `tonka why <file:line> [--explain]` | Lists the items linked to the commit. `--explain` also checks the line for anchors and labels each source |
-| `tonka review [--base REF]` | Work the branch adds against its base: items, anchors, linked commits and unlinked commits. Read-only |
+| `tonka review [--base REF] [--committed] [--limit N]` | Items, anchors and commits since the merge base. Includes local and untracked files unless `--committed` selects HEAD |
 | `tonka resume [id]` | Bounded state of one item for a new session: status, title, description, anchors, commits and, for a done item, the closing commit. `--limit N` defaults to 5; the ID defaults to the start of the current branch name |
-| `tonka near <path[:line]>` | Items anchored in a file or directory, plus commits that touched the path. The exact line ranks first, then other anchors, then commits. Read-only |
-| `tonka adopt [path] [--area A] [--text] [--write]` | Gives plain TODOs in comments an ID. Dry run unless `--write` is passed |
+| `tonka near <path[:line]> [--limit N]` | The exact line ranks first, then other anchors, then commits. The limit applies to matches and reasons per match |
+| `tonka adopt [path] [--area A] [--text] [--write] [--verbose]` | Gives plain TODOs in comments an ID. Dry run unless `--write` is passed. `--verbose` lists skipped binaries |
 | `tonka done <id> [--discard]` | Deletes the item's file. `--discard` allows loss of uncommitted item text. Anchors still block closure |
 | `tonka lint [--changed] [--format github]` | Checks anchors, item files and trailers. For CI and pre-commit |
 | `tonka hook install` | Installs the `commit-msg` hook that adds trailers from the branch name |

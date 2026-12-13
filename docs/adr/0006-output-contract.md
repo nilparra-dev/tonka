@@ -26,10 +26,13 @@ Option 2.
 - Every JSON document has a top-level `"schema": 1`. Adding fields is allowed. Removing or renaming them bumps the schema.
 - Data goes to stdout, messages to stderr.
 - Exit codes: 0 success, 1 `lint` found problems, 2 usage or environment error.
+- A failed stdout write or flush is an environment error. Tonka reports it on stderr because stdout cannot carry the error document. A broken pipe leaves the command's exit code alone.
 - `lint` prints `file:line:col: message`, and `--format github` prints GitHub Actions annotations.
 - `why` prints one line per `Work:` item, or `path:line unknown commit` when the commit has no trailer. JSON uses `commit: null` for an uncommitted line.
 - `why --explain` also includes IDs anchored on the requested line. Each JSON item has an `evidence` array containing `anchor`, `trailer` or both.
 - `ls --limit N` caps the number of items after filtering. `show --limit N` caps anchors and commits separately. JSON includes `totals.items` or `totals.anchors` and `totals.commits` before truncation. Without `--limit`, all matching rows are printed.
+- `near --limit N` caps matches and reasons per match. `review --limit N` caps items, commits and unlinked commits, plus each item's added anchors, removed anchors and commits. JSON reports `totals` before truncation at the top level and on each returned match or item. A zero limit returns the summary with empty lists.
+- `done` acknowledges the file removal. Queries report `pending` with the item text from `HEAD` until the deletion is committed. Only a recorded closure appears in `ls --done` or supplies `closed_by` in `resume`.
 - With `--json`, errors that exit with 2 return one document on stdout with `error.code` and `error.message`. When lint cannot verify history, the same document includes the other `problems`. Each problem has an `id` string or `null` if there is no known item ID.
 - Colour only on a TTY, and never when `NO_COLOR` is set.
 

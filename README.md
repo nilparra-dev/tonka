@@ -57,7 +57,7 @@ $ git commit -m "Validate WebAuthn challenge" -m "Work: auth-7f3k"
 
 `tonka done` refuses while anchors remain or the item has uncommitted changes. If you mean to throw away the uncommitted item text, use `tonka done <id> --discard`. Git cannot recover a task that was never committed.
 
-If you revert a closure and run `done` again, Tonka ignores the reverted closure. The item appears in `ls --done` again once you commit the new deletion.
+`done` confirms that the file was removed. Until you commit the deletion, `show`, `resume`, `review`, `near` and `why` report `pending` and use the item text from `HEAD`. Staging the deletion is not enough. `resume --json` returns `closed_by: null` and `ls --done` lists only recorded closures. If you revert a closure and run `done` again, Tonka waits for the new deletion commit.
 
 ### Why was this line written?
 
@@ -106,7 +106,11 @@ unlinked commits
   dbcf220 refactor scanner
 ```
 
-`--base` takes any branch or commit and defaults to the default branch, resolved the same way as `tonka lint --changed`. The command is read-only and exits 0 even when it finds something; `tonka lint --changed` is the pass/fail check.
+`--base` accepts a branch or commit. Tonka picks the default branch the same way as `tonka lint --changed`. By default, `review` compares the merge base to the working tree, including staged edits, unstaged edits and untracked files.
+
+Use `tonka review --base main --committed` to review only what reached `HEAD`. It reads committed items, source files and ignore rules without changing your index or working tree. Git 2.43 or later also reads `.gitattributes` from `HEAD`. On older versions, local attributes can affect which files Git reports as binary.
+
+`review --limit N` caps items, commits and unlinked commits separately. Within each item it also caps added anchors, removed anchors and commits separately. Use `--limit 0` for the summary. `review` exits 0 even when it finds something. Use `tonka lint --changed` for a pass/fail check.
 
 Both sides of the diff follow the scanner: anchors are counted only in files Tonka would read, so an ignored file is not reported as an addition or as a removal. A file deleted by the branch still reports the anchors it took with it. A file git calls binary but Tonka can decode, such as UTF-16 with a BOM, is compared line by line, so `review` and `lint --changed` see the same anchors a full scan does.
 
@@ -157,6 +161,8 @@ bill-2m9q  open  PDF invoices
 
 The path may be relative to the repository root or absolute inside it. Spaces are fine. The `:line` suffix is optional and 1-based. A directory is accepted and covers the anchors and commits under it. No matches prints `matches 0` and exits 0: an empty answer, not an error.
 
+`near --limit N` shows the first N matches and the first N reasons per match after ranking. `--limit 0` shows only the target and match count. In both `near` and `review`, `--json --limit N` includes `totals` before truncation, also on each returned match or item.
+
 ### Adopt plain TODOs
 
 `tonka adopt [path]` gives plain `TODO` comments an ID, an item and an anchor in place. It is a dry run unless `--write` is passed: without it, nothing changes and no item is created.
@@ -184,7 +190,8 @@ would adopt 1 item in 1 file
 - Line endings and UTF-8/UTF-16 BOM encodings are preserved. A CRLF file stays CRLF, and a file without a final newline keeps it that way.
 - Each file is replaced through a temporary in the same folder, so a reader never sees a half-written file and a failed run puts back what it wrote. A file that someone edits after the rewrite is kept and named in the error: undoing it would throw that edit away, so review its anchors and run `tonka adopt` again.
 - Item files are written before the sources. If the process dies in between, the items exist without anchors: nothing is lost, and running `tonka adopt` again finishes the job. The order is deliberate, so a killed run never leaves an anchor pointing at a missing item.
-- IDs are generated per run, so a later `--write` can use different suffixes than the dry run; the shape of the diff stays the same.
+- `adopt` counts skipped binary files on stderr. Pass `--verbose` to list their paths. Decoding warnings still name the file. A read failure stops `--write` before it changes anything.
+- The preview reserves no IDs. `--write` scans again and can use different ID suffixes. If files or ignore rules change between runs, the set of matches can change too. Running it again leaves already adopted markers alone.
 - No commit is made. Review the diff and the new item files, then commit when ready.
 
 ### Squash merges
@@ -217,6 +224,8 @@ For long results, `tonka ls --limit 10` prints the first ten items after filteri
 
 Scripts can pass `--json` and read one document from stdout. Each lint problem includes `id` when Tonka can identify the item, otherwise `null`. Exit code 1 means lint found problems. Exit code 2 means the command failed. Read `error.code` and `error.message` for the reason.
 
+If stdout fails, Tonka reports the error on stderr and exits 2. A reader closing a pipe early is normal.
+
 ## The `TONKA/` directory
 
 ```text
@@ -244,7 +253,7 @@ The scanner finds `TODO(id)`, `FIXME(id)` and `HACK(id)` in any text file, respe
 
 If `auth-7f3k` is open, `TODO(auth-7f3i)` may be a typo. Tonka suggests the correction and blocks `done` when exactly one open ID matches after replacing the invalid character. It ignores plain TODOs and ambiguous matches.
 
-Use `fetch-depth: 0` with `actions/checkout` in CI. In a shallow clone, a missing item may be in the history Git omitted. Run `git fetch --unshallow` before relying on closed items or checking old trailers.
+Use `fetch-depth: 0` with `actions/checkout` in CI. In a shallow clone, a missing item may be in the history Git omitted. `new` and `adopt` warn that an old ID could be reused. Run `git fetch --unshallow` before relying on closed items or checking old trailers.
 
 ## Status
 

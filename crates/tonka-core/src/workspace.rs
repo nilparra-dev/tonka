@@ -1,7 +1,7 @@
 //! The repo `tonka` works on: where its root is, and how to read and change
 //! the items directory there.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -11,7 +11,7 @@ use crate::history::ItemsHistory;
 use crate::id::{self, Id};
 use crate::items::{
     FILE_NAME, Header, InvalidFile, Item, Items, README_CONTENT, README_NAME, StoredItem,
-    parse_header, parse_item_file,
+    item_id_from_path, parse_header, parse_item_file,
 };
 use crate::lint;
 use crate::scan::{self, Anchor, Scan};
@@ -475,6 +475,34 @@ impl Workspace {
             check_writable_header(items.header())?;
         }
         Ok(Some(items))
+    }
+
+    /// Include the committed text of pending deletions for read-only queries.
+    /// One path-limited diff covers both the index and the working tree.
+    pub fn query_items(&self, git: &dyn Git) -> Result<Option<Items>> {
+        let mut items = self.load_items()?;
+        let diff = git.deleted_diff(FILE_NAME)?;
+        let mut deleted = BTreeMap::<Id, String>::new();
+        for line in crate::changes::removed_lines(&diff) {
+            if let Some(id) = item_id_from_path(&line.path) {
+                let text = deleted.entry(id).or_default();
+                text.push_str(&line.text);
+                text.push('\n');
+            }
+        }
+        for (id, text) in deleted {
+            // A staged deletion may have an untracked replacement.
+            if !self.item_path(&id).exists()
+                && let Ok(item) = parse_item_file(&text)
+                && item.id == id
+            {
+                items
+                    .get_or_insert_with(Items::empty)
+                    .pending
+                    .insert(id, item);
+            }
+        }
+        Ok(items)
     }
 
     /// Writes a new item file, failing if the file already exists. The

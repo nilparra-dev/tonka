@@ -11,6 +11,7 @@
 //! closes the item; git keeps the history. Different items are different
 //! paths, so two branches that add or close different items merge cleanly.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::id::Id;
@@ -258,6 +259,8 @@ pub struct Items {
     header: Header,
     items: Vec<StoredItem>,
     invalid: Vec<InvalidFile>,
+    /// HEAD text for locally deleted files. Never counted as open items.
+    pub(crate) pending: BTreeMap<Id, Item>,
 }
 
 impl Items {
@@ -267,6 +270,7 @@ impl Items {
             header: Header::Current,
             items: Vec::new(),
             invalid: Vec::new(),
+            pending: BTreeMap::new(),
         }
     }
 
@@ -282,6 +286,7 @@ impl Items {
             header,
             items,
             invalid,
+            pending: BTreeMap::new(),
         }
     }
 

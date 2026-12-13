@@ -33,7 +33,7 @@ An ID is an area, a dash and four lowercase Crockford base32 characters, like `a
    A commit that touches several items can carry several `Work:` lines in the same trailer block; a blank line between them leaves only the last visible to tonka.
 3. Delete each anchor once its step is done. The remaining anchors show what is left.
 4. Close the item with `tonka done <id>` once no anchors are left and the item text is committed. Commit the deletion with the implementation when committing is in scope. If the item is new or edited and you cannot commit it, leave it open and tell the user. Don't use `--discard` unless the user asks to discard the uncommitted text.
-5. If the branch both opened and closed the item and will be squashed, run `tonka show <id> --trailers` on that branch after committing the closure. Put both output lines in the trailer block of the final squash commit message.
+5. `pending` means the deletion has not been committed. `resume` still has the text from HEAD. If the branch both opened and closed the item and will be squashed, run `tonka show <id> --trailers` on that branch after committing the closure. Put both output lines in the trailer block of the final squash commit message.
 
 ## Planning new work
 
@@ -47,7 +47,7 @@ An ID is an area, a dash and four lowercase Crockford base32 characters, like `a
    The plan then has exact locations and is reviewed as a normal diff. Use plain `TODO` for things you are not tracking.
 3. Work with no place in the code yet (an epic, a bug not located yet) is just the item file. Add anchors once you know where the change goes.
 
-- Plain `TODO` comments already in the code can become items with `tonka adopt [path]`. It is a dry run by default: show the user the plan and diff, and pass `--write` only when the user asks.
+- Plain `TODO` comments already in the code can become items with `tonka adopt [path]`. Show the preview and pass `--write` only when the user asks. Use the IDs from the write, since the preview does not reserve them. `--verbose` lists skipped binary files.
 
 Don't write a task file, checklist or plan document next to the item. The item file stays one line. Longer design notes go in the PR description or an ADR.
 
@@ -58,7 +58,8 @@ Don't write a task file, checklist or plan document next to the item. The item f
 - `tonka why <file:line> --explain` distinguishes a direct anchor on that line from the `Work:` trailers on the commit. A trailer alone can refer to another change in the same commit.
 - `tonka ls` lists open items with their anchor count. `tonka ls --area <area>` filters by area, and `tonka ls --done` lists closed items from history.
 - `tonka show <id> --all-history` reads the whole history when the latest commits are not enough.
-- `tonka review` shows what the branch adds against its base: items, added and removed anchors, linked commits and commits with no `Work:` trailer. It is read-only and exits 0 even with findings; use `tonka lint --changed` for pass/fail.
+- `tonka review` includes staged, unstaged and untracked work. Use `tonka review --committed` for the branch as committed. Use `tonka lint --changed` for pass/fail.
+- `near` and `review` accept `--limit N`. Use `--limit 0 --json` for counts before requesting details.
 - Use `--json` for scripts. Check the exit code and read `error.code` and `error.message` on exit 2. A shallow clone can lack the history to verify a trailer.
 
 ## Checks

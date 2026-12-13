@@ -98,12 +98,18 @@ enum Command {
         #[arg(long)]
         explain: bool,
     },
-    /// Review the work a branch adds against its base.
+    /// Review a branch, including local changes and untracked files.
     Review {
         /// Branch or commit to compare against. Defaults to the repository's
         /// default branch.
         #[arg(long, value_name = "REF")]
         base: Option<String>,
+        /// Compare the merge base to HEAD only, ignoring local changes.
+        #[arg(long)]
+        committed: bool,
+        /// Print at most N entries in each list. Use zero for counts only.
+        #[arg(long, value_name = "N")]
+        limit: Option<usize>,
     },
     /// Show the compact context for an item in a new session.
     Resume {
@@ -117,6 +123,9 @@ enum Command {
     Near {
         /// Path, optionally followed by :line. Spaces are allowed.
         target: String,
+        /// Print at most N matches and N reasons per match. Zero gives counts only.
+        #[arg(long, value_name = "N")]
+        limit: Option<usize>,
     },
     /// Give plain TODOs an ID. Dry run unless --write is passed.
     Adopt {
@@ -126,15 +135,18 @@ enum Command {
         /// Area prefix for every new item. Defaults to the path area.
         #[arg(long)]
         area: Option<String>,
-        /// Apply the changes. Without it, print the diff only.
+        /// Scan again and apply the changes. Preview IDs are not reserved.
         #[arg(long)]
         write: bool,
         /// Match TODO anywhere, strings and code included, as plain text.
         #[arg(long)]
         text: bool,
+        /// List skipped binary files instead of just counting them.
+        #[arg(long)]
+        verbose: bool,
     },
-    /// Close an item. Fails while anchors still point to it or its text is
-    /// not committed.
+    /// Remove the item file. Commit the deletion to record the closure.
+    /// Fails if anchors remain or the item text has not been committed.
     Done {
         id: String,
         /// Close even if the item's title or description was never committed.
@@ -203,7 +215,7 @@ fn main() -> ExitCode {
 
 fn failure(json: bool, code: &str, messages: &[String]) -> ExitCode {
     if json {
-        emit(&output::error_json(code, &messages.join("\n")));
+        let _ = emit(&output::error_json(code, &messages.join("\n")));
     }
     for message in messages {
         eprintln!("tonka: {message}");
@@ -224,10 +236,13 @@ fn wants_json() -> bool {
 /// exit code; only usage errors become JSON, and only with `--json`.
 fn clap_error(err: &clap::Error, json: bool) -> ExitCode {
     if json && err.use_stderr() {
-        emit(&output::error_json("usage", err.to_string().trim_end()));
+        let _ = emit(&output::error_json("usage", err.to_string().trim_end()));
+    }
+    if !err.use_stderr() {
+        return emit(&err.to_string());
     }
     let _ = err.print();
-    ExitCode::from(if err.use_stderr() { EXIT_ERROR } else { 0 })
+    ExitCode::from(EXIT_ERROR)
 }
 
 fn run(cli: Cli) -> Result<ExitCode, Error> {
@@ -254,7 +269,7 @@ fn run(cli: Cli) -> Result<ExitCode, Error> {
         }
         Command::Resume { .. } => Some("older commits and a closed item's history may be missing"),
         Command::Near { .. } => Some("older commits for this path may be missing"),
-        Command::Adopt { .. } => {
+        Command::New { .. } | Command::Adopt { .. } => {
             Some("older closed items may be missing, so an ID could be reused")
         }
         _ => None,
@@ -265,10 +280,10 @@ fn run(cli: Cli) -> Result<ExitCode, Error> {
         warn(&[warning]);
     }
 
-    match cli.command {
+    let code = match cli.command {
         Command::Init => {
             let init = workspace.init()?;
-            emit(&output::init(&init, workspace.root(), json));
+            emit(&output::init(&init, workspace.root(), json))
         }
         Command::New {
             title,
@@ -290,19 +305,19 @@ fn run(cli: Cli) -> Result<ExitCode, Error> {
             };
             let item =
                 workspace.create_item(&git, &area, &title, &owner, description.as_deref())?;
-            emit(&output::new_item(&item, json));
+            emit(&output::new_item(&item, json))
         }
         Command::Ls { area, done, limit } => {
             let items = workspace.load_items()?;
             if done {
                 let history = ItemsHistory::read(&git, None)?;
                 let closed = list::closed_items(items.as_ref(), &history, area.as_deref());
-                emit(&output::ls_done(&closed, limit, json));
+                emit(&output::ls_done(&closed, limit, json))
             } else {
                 let scan = workspace.scan();
                 warn(&scan.warnings);
                 let open = list::open_items(items.as_ref(), &scan.anchors, area.as_deref());
-                emit(&output::ls_open(&open, limit, json));
+                emit(&output::ls_open(&open, limit, json))
             }
         }
         Command::Show {
@@ -312,7 +327,7 @@ fn run(cli: Cli) -> Result<ExitCode, Error> {
             limit,
         } => {
             let id = parse_id(&id)?;
-            let items = workspace.load_items()?;
+            let items = workspace.query_items(&git)?;
             if trailers {
                 if workspace.item_path(&id).exists()
                     || items.as_ref().is_some_and(|items| items.contains(&id))
@@ -326,36 +341,40 @@ fn run(cli: Cli) -> Result<ExitCode, Error> {
                     .ok_or_else(|| Error::Invalid(format!(
                         "no recorded closure for {id}, run this on the branch that committed the deletion"
                     )))?;
-                emit(&output::closure_trailers(&closed.item, json));
-                return Ok(ExitCode::SUCCESS);
+                return Ok(emit(&output::closure_trailers(&closed.item, json)));
             }
             let scan = workspace.scan();
             warn(&scan.warnings);
             let history = (!all_history).then_some(DEFAULT_HISTORY);
             let report = show::build(&id, items.as_ref(), &scan.anchors, &git, history)?
                 .ok_or_else(|| Error::Invalid(format!("no item {id}")))?;
-            emit(&output::show(&report, limit, json));
+            emit(&output::show(&report, limit, json))
         }
         Command::Why { location, explain } => {
             let (path, line) = parse_location(&location, workspace.root())?;
-            let items = workspace.load_items()?;
+            let items = workspace.query_items(&git)?;
             let report = if explain {
                 why::explain(&git, items.as_ref(), workspace.root(), &path, line)?
             } else {
                 why::trace(&git, items.as_ref(), workspace.root(), &path, line)?
             };
-            emit(&output::why(&report, json, explain));
+            emit(&output::why(&report, json, explain))
         }
-        Command::Review { base } => {
+        Command::Review {
+            base,
+            committed,
+            limit,
+        } => {
             let report = review::build(
                 &workspace,
                 &git,
                 review::Options {
                     base: base.as_deref(),
+                    committed,
                 },
             )?;
             warn(&report.warnings);
-            emit(&output::review(&report, json));
+            emit(&output::review(&report, limit, json))
         }
         Command::Resume { id, limit } => {
             let id = match id {
@@ -374,7 +393,7 @@ fn run(cli: Cli) -> Result<ExitCode, Error> {
                     })?
                 }
             };
-            let items = workspace.load_items()?;
+            let items = workspace.query_items(&git)?;
             let scan = workspace.scan();
             warn(&scan.warnings);
             let report = show::build(
@@ -385,19 +404,20 @@ fn run(cli: Cli) -> Result<ExitCode, Error> {
                 Some(DEFAULT_HISTORY),
             )?
             .ok_or_else(|| Error::Invalid(format!("no item {id}")))?;
-            emit(&output::resume(&report, limit, json));
+            emit(&output::resume(&report, limit, json))
         }
-        Command::Near { target } => {
+        Command::Near { target, limit } => {
             let (path, line) = parse_near_target(&target, workspace.root())?;
             let report = near::build(&workspace, &git, &path, line)?;
             warn(&report.warnings);
-            emit(&output::near(&report, json));
+            emit(&output::near(&report, limit, json))
         }
         Command::Adopt {
             path,
             area,
             write,
             text,
+            verbose,
         } => {
             let path = match path {
                 Some(text) => parse_adopt_path(&text, workspace.root(), &cwd)?,
@@ -414,7 +434,19 @@ fn run(cli: Cli) -> Result<ExitCode, Error> {
                 },
             )?;
             warn(&report.warnings);
-            emit(&output::adopt(&report, json));
+            let count = report.binaries.len();
+            if count > 0 {
+                let noun = if count == 1 { "file" } else { "files" };
+                if verbose {
+                    eprintln!("tonka: skipped {count} binary {noun}:");
+                    for path in &report.binaries {
+                        eprintln!("  {path}");
+                    }
+                } else {
+                    eprintln!("tonka: skipped {count} binary {noun} (use --verbose for paths)");
+                }
+            }
+            emit(&output::adopt(&report, json))
         }
         Command::Done { id, discard } => {
             let id = parse_id(&id)?;
@@ -467,20 +499,21 @@ fn run(cli: Cli) -> Result<ExitCode, Error> {
                 all_history,
             };
             let report = check::run(&workspace, &git, options)?;
-            return Ok(print_lint(&report, format, json));
+            print_lint(&report, format, json)
         }
         Command::Hook { command } => match command {
             HookCommand::Install { force } => {
                 let installed = hook::install(&git, force)?;
-                emit(&output::hook_installed(&installed, workspace.root(), json));
+                emit(&output::hook_installed(&installed, workspace.root(), json))
             }
             HookCommand::CommitMsg { file } => {
                 hook::commit_msg(&workspace, &git, &cwd.join(file))?;
+                ExitCode::SUCCESS
             }
         },
         Command::Help { .. } => unreachable!("handled above"),
-    }
-    Ok(ExitCode::SUCCESS)
+    };
+    Ok(code)
 }
 
 fn print_lint(report: &check::Report, format: Format, json: bool) -> ExitCode {
@@ -489,7 +522,10 @@ fn print_lint(report: &check::Report, format: Format, json: bool) -> ExitCode {
         (false, Format::Text) => output::lint_text(&report.problems),
         (false, Format::Github) => output::lint_github(&report.problems),
     };
-    emit(&text);
+    let output_status = emit(&text);
+    if output_status != ExitCode::SUCCESS {
+        return output_status;
+    }
     if !report.problems.is_empty() {
         let noun = if report.problems.len() == 1 {
             "problem"
@@ -512,8 +548,7 @@ fn print_lint(report: &check::Report, format: Format, json: bool) -> ExitCode {
 /// clap as `tonka <topic> --help`.
 fn help(topic: &[String], json: bool) -> ExitCode {
     if topic == ["agents"] {
-        emit(output::AGENT_GUIDE);
-        return ExitCode::SUCCESS;
+        return emit(output::AGENT_GUIDE);
     }
     let args = std::iter::once("tonka")
         .chain(topic.iter().map(String::as_str))
@@ -677,15 +712,20 @@ fn parse_location(text: &str, root: &Path) -> Result<(String, u64), Error> {
 }
 
 /// Writes data to stdout. A closed pipe (`tonka lint | head`) is not an error.
-fn emit(text: &str) {
-    let mut stdout = io::stdout().lock();
+fn emit(text: &str) -> ExitCode {
+    write_output(io::stdout().lock(), text)
+}
+
+fn write_output(mut stdout: impl Write, text: &str) -> ExitCode {
     if let Err(err) = stdout
         .write_all(text.as_bytes())
         .and_then(|()| stdout.flush())
         && err.kind() != io::ErrorKind::BrokenPipe
     {
         eprintln!("tonka: cannot write output: {err}");
+        return ExitCode::from(EXIT_ERROR);
     }
+    ExitCode::SUCCESS
 }
 
 fn warn(warnings: &[String]) {
@@ -697,6 +737,26 @@ fn warn(warnings: &[String]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn output_errors_fail_except_for_closed_pipes() {
+        struct Sink(io::ErrorKind);
+        impl Write for Sink {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Err(self.0.into())
+            }
+        }
+        let failed = ExitCode::from(2);
+        assert_eq!(write_output(&mut [0u8; 1][..], "abc"), failed);
+        assert_eq!(write_output(Sink(io::ErrorKind::Other), "ok"), failed);
+        assert_eq!(
+            write_output(Sink(io::ErrorKind::BrokenPipe), "ok"),
+            ExitCode::SUCCESS
+        );
+    }
 
     /// A missing file still resolves through the real folder it belongs to,
     /// so a Windows short name on the root side does not break the match.

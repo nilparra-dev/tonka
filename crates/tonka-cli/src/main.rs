@@ -25,7 +25,7 @@ use tonka_core::show;
 use tonka_core::why;
 use tonka_core::workspace::{Closed, Workspace};
 
-/// Exit code when `lint` finds problems.
+/// Exit code when `lint` or `doctor` finds problems.
 const EXIT_PROBLEMS: u8 = 1;
 /// Exit code for usage and environment errors. Clap uses it too.
 const EXIT_ERROR: u8 = 2;
@@ -48,6 +48,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Check the running binary, Git, TONKA/ and the commit-msg hook without writing files.
+    Doctor,
     /// Create TONKA/ and add the work-tracking section to AGENTS.md.
     Init,
     /// Create an item and print its ID.
@@ -282,6 +284,18 @@ fn run(cli: Cli) -> Result<ExitCode, Error> {
     }
 
     let code = match cli.command {
+        Command::Doctor => {
+            let binary = env::current_exe().map_err(|err| {
+                Error::Invalid(format!("cannot locate the running binary: {err}"))
+            })?;
+            let report = tonka_core::doctor::inspect(&workspace, &git)?;
+            let status = emit(&output::doctor(&binary, workspace.root(), &report, json));
+            if status == ExitCode::SUCCESS && !report.issues.is_empty() {
+                ExitCode::from(EXIT_PROBLEMS)
+            } else {
+                status
+            }
+        }
         Command::Init => {
             let init = workspace.init()?;
             emit(&output::init(&init, workspace.root(), json))

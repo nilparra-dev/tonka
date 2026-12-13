@@ -25,7 +25,8 @@ Option 2.
 - The text output of each command is specified in the docs and covered by snapshot tests. Changing it is a breaking change.
 - Every JSON document has a top-level `"schema": 1`. Adding fields is allowed. Removing or renaming them bumps the schema.
 - Data goes to stdout, messages to stderr.
-- Exit codes: 0 success, 1 `lint` found problems, 2 usage or environment error.
+- Exit codes: 0 success, 1 `lint` or `doctor` found problems, 2 usage or environment error.
+- `doctor` reports the running binary, version, workspace root, Git, clone depth, item format and commit hook. It prints a report even outside a Git repository. The JSON `issues` list gives the fixes.
 - A failed stdout write or flush is an environment error. Tonka reports it on stderr because stdout cannot carry the error document. A broken pipe leaves the command's exit code alone.
 - `lint` prints `file:line:col: message`, and `--format github` prints GitHub Actions annotations.
 - `why` prints one line per `Work:` item, or `path:line unknown commit` when the commit has no trailer. JSON uses `commit: null` for an uncommitted line.

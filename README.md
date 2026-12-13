@@ -12,6 +12,28 @@ cargo install --path crates/tonka-cli
 
 Release binaries and package managers are planned. The binary is `tonka`, the crate is `tonka`, the library is `tonka-core`.
 
+### Check the installation
+
+Run `tonka doctor` to see which binary and repository you are using. In a source checkout, compare it with `cargo run --locked -p tonka -- doctor`. Two builds can have the same version but different commands.
+
+```text
+$ tonka doctor
+binary: /usr/local/bin/tonka
+version: 0.1.0
+root: /src/app
+git: git version 2.43.0
+repository: true
+shallow: false
+format: 2
+commit-msg: missing (/src/app/.git/hooks/commit-msg)
+$ tonka doctor --json
+{"schema":1,"binary":"/usr/local/bin/tonka","version":"0.1.0","root":"/src/app","git":{"version":"git version 2.43.0","repository":true},"shallow":false,"format":"2","hook":{"path":"/src/app/.git/hooks/commit-msg","status":"missing"},"issues":[]}
+```
+
+`doctor` only reads the setup. It exits 0 when the checks pass and 1 when it finds problems, including missing Git, a shallow clone or a bad format header. Each issue includes a fix. Outside a Git repository, `shallow` and the hook path are `null`. Exit 2 means the check itself failed.
+
+The hook is optional. Its status is `missing`, `tonka`, `foreign`, `disabled` or `unavailable`. The path follows Git's `core.hooksPath` and linked worktrees.
+
 ## Use
 
 ```text
@@ -224,7 +246,7 @@ Copy-Item -Recurse skills\tonka "$env:USERPROFILE\.config\opencode\skills\"
 
 For long results, `tonka ls --limit 10` prints the first ten items after filtering. `tonka show <id> --limit 3` prints up to three anchors and three commits, newest commit first. Use `--limit 0` for counts. With `--json` and a limit, `totals` gives the counts before the limit. The limit controls output only. Use `--all-history` with `show` to look beyond the latest 5,000 commits.
 
-Scripts can pass `--json` and read one document from stdout. Each lint problem includes `id` when Tonka can identify the item, otherwise `null`. Exit code 1 means lint found problems. Exit code 2 means the command failed. Read `error.code` and `error.message` for the reason.
+Scripts can pass `--json` and read one document from stdout. Each lint problem includes `id` when Tonka can identify the item, otherwise `null`. Exit code 1 means `lint` or `doctor` found problems. Exit code 2 means the command failed. Read `error.code` and `error.message` for the reason.
 
 If stdout fails, Tonka reports the error on stderr and exits 2. A reader closing a pipe early is normal.
 

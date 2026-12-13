@@ -10,6 +10,7 @@ pub mod atomic;
 pub mod changes;
 pub mod check;
 pub mod comment;
+pub mod doctor;
 mod error;
 #[cfg(test)]
 mod fake;

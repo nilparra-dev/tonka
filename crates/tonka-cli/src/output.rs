@@ -23,6 +23,57 @@ use tonka_core::why::Evidence;
 
 const SCHEMA: u32 = 1;
 
+pub fn doctor(
+    binary: &Path,
+    root: &Path,
+    report: &tonka_core::doctor::Report,
+    json: bool,
+) -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    let binary = binary.to_string_lossy();
+    let root = root.to_string_lossy();
+    let path = report.hook_path.as_deref().map(Path::to_string_lossy);
+    if json {
+        return to_line(json!({
+            "schema": SCHEMA,
+            "binary": binary,
+            "version": version,
+            "root": root,
+            "git": {"version": report.git_version, "repository": report.repository},
+            "shallow": report.shallow,
+            "format": report.format,
+            "hook": {"path": path, "status": report.hook_status},
+            "issues": report.issues,
+        }));
+    }
+    let mut text = format!("binary: {binary}\nversion: {version}\nroot: {root}\n");
+    let _ = writeln!(
+        text,
+        "git: {}",
+        report.git_version.as_deref().unwrap_or("not found")
+    );
+    let _ = writeln!(text, "repository: {}", report.repository);
+    let _ = writeln!(
+        text,
+        "shallow: {}",
+        report.shallow.map_or("unknown".into(), |v| v.to_string())
+    );
+    let _ = writeln!(
+        text,
+        "format: {}",
+        report.format.as_deref().unwrap_or("missing or invalid")
+    );
+    let _ = write!(text, "commit-msg: {}", report.hook_status);
+    if let Some(path) = path {
+        let _ = write!(text, " ({path})");
+    }
+    text.push('\n');
+    for issue in &report.issues {
+        let _ = writeln!(text, "issue: {issue}");
+    }
+    text
+}
+
 /// Stable code for an error from `tonka-core`, for `--json`. Scripts branch on
 /// this instead of the message, which is for people.
 pub fn error_code(error: &Error) -> &'static str {
@@ -62,6 +113,7 @@ tonka adopt [path]           plain TODOs in comments to items; --area A; --write
 tonka ls [--area A]          open items: id, anchor count, title, owners
 tonka ls --done              closed items: id, closing commit, title, owners
 tonka init                   create TONKA/ and add the work-tracking line to AGENTS.md
+tonka doctor                 check the binary, Git, TONKA/ and the commit-msg hook
 tonka new \"title\" [--area A] create an item and print its id
 tonka done <id>              close a committed item once all anchors are gone
 tonka lint [--changed]       check anchors, TONKA/ and trailers; exit 1 on problems

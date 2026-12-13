@@ -15,6 +15,7 @@ tonka adopt [path]           plain TODOs in comments to items; --area A; --write
 tonka ls [--area A]          open items: id, anchor count, title, owners
 tonka ls --done              closed items: id, closing commit, title, owners
 tonka init                   create TONKA/ and add the work-tracking line to AGENTS.md
+tonka doctor                 check the binary, Git, TONKA/ and the commit-msg hook
 tonka new "title" [--area A] create an item and print its id
 tonka done <id>              close a committed item once all anchors are gone
 tonka lint [--changed]       check anchors, TONKA/ and trailers; exit 1 on problems

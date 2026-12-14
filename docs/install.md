@@ -1,6 +1,6 @@
 # Install Tonka
 
-Install Git for history lookups. Use [npm](#npm), download a [prebuilt archive](#prebuilt-candidates)
+Install Git for history lookups. Use [npm](#npm) or [Homebrew](#homebrew), download a [prebuilt archive](#prebuilt-candidates)
 or [build from source](#from-source).
 
 ## npm
@@ -22,6 +22,18 @@ tonka --version
 npm installs one native binary for Windows, macOS or Linux with glibc on x64 or ARM64.
 Leave optional dependencies enabled. The unscoped `tonka` package on npm is a different project.
 To pin this candidate, use `npm install -g @udyat/tonka@0.1.0-rc.1`.
+
+## Homebrew
+
+On macOS or Linux with glibc, install the x64 or ARM64 binary from
+[our tap](https://github.com/nilparra-dev/homebrew-tap):
+
+```sh
+brew install nilparra-dev/tap/tonka
+tonka --version
+```
+
+The optional agent skill is at `$(brew --prefix tonka)/share/tonka/skills/tonka/SKILL.md`.
 
 ## From source
 
@@ -71,6 +83,11 @@ Download the archive and checksum for your system from [Tonka 0.1.0-rc.1](https:
 The checksum detects a damaged download. It does not authenticate the publisher.
 
 ## Windows PowerShell
+
+For manual extraction in File Explorer, download the ZIP for
+[x64](https://github.com/nilparra-dev/tonka/releases/download/v0.1.0-rc.1/tonka-0.1.0-rc.1-x86_64-pc-windows-msvc.zip)
+or [ARM64](https://github.com/nilparra-dev/tonka/releases/download/v0.1.0-rc.1/tonka-0.1.0-rc.1-aarch64-pc-windows-msvc.zip).
+The following commands use the `.tar.gz` archive and checksum from the table above.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
@@ -163,6 +180,8 @@ Compare the commit in `tonka --version` with the release tag. In a project, `ton
 
 For a global npm install, run `npm install -g @udyat/tonka@latest` to update or
 `npm uninstall -g @udyat/tonka` to remove it. Neither command changes tracked tasks.
+
+With Homebrew, use `brew upgrade nilparra-dev/tap/tonka` or `brew uninstall nilparra-dev/tap/tonka`.
 
 Keep the previous archive for rollback. To update, close running copies of Tonka and repeat the steps in a fresh directory. To roll back, repeat them with the previous archive. [Update the optional skill](#for-coding-agents) from the same extracted directory.
 

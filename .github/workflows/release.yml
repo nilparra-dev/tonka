@@ -12,12 +12,17 @@ jobs:
     runs-on: ubuntu-latest
     concurrency: draft-${{ github.ref }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
           pattern: tonka-*
           merge-multiple: true
           path: dist
-      - name: Attach the six tested archives and their checksums
+      - name: Prepare Windows ZIPs from the verified native archives
+        run: python3 scripts/winget.py "${GITHUB_REF_NAME#v}" dist --build
+      - name: Attach native archives, Windows ZIPs and checksums
         working-directory: dist
         shell: bash
         env:
@@ -32,6 +37,9 @@ jobs:
               sha256sum --check "$archive.sha256"
               files+=("$archive" "$archive.sha256")
             done
+            zip="tonka-$version-$arch-pc-windows-msvc.zip"
+            sha256sum --check "$zip.sha256"
+            files+=("$zip" "$zip.sha256")
           done
           flags=(--draft --verify-tag --generate-notes --title "Tonka $version")
           if [[ "$version" == *-* ]]; then

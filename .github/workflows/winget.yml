@@ -1,0 +1,85 @@
+name: WinGet
+
+on:
+  pull_request:
+    paths: ['scripts/winget.py', '.github/workflows/winget.yml', '.github/workflows/release.yml']
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published GitHub release tag
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag || 'v0.1.0-rc.1' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check published ZIPs against the native builds and generate manifests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:TAG -notmatch '^v\d+\.\d+\.\d+(-rc\.\d+)?$') { throw 'Invalid release tag' }
+          gh release download $env:TAG --dir dist --pattern '*-pc-windows-msvc.*'
+          python scripts/winget.py $env:TAG.Substring(1) dist
+      - name: Install WinGet on runners without a recent App Installer
+        shell: powershell
+        run: |
+          $env:PATH += ";$env:LOCALAPPDATA\Microsoft\WindowsApps"
+          "$env:LOCALAPPDATA\Microsoft\WindowsApps" | Out-File $env:GITHUB_PATH -Encoding utf8 -Append
+          if (!(Get-Command winget -ErrorAction SilentlyContinue) -or
+              [version]((winget --version).TrimStart('v')) -lt [version]'1.28.0') {
+            # Repair-WinGetPackageManager can register a stale system bundle on hosted runners.
+            $base = 'https://github.com/microsoft/winget-cli/releases/download/v1.30.320'
+            $bundle = 'Microsoft.DesktopAppInstaller_8wekyb3d8bbwe.msixbundle'
+            $deps = 'DesktopAppInstaller_Dependencies.zip'
+            curl.exe -fsSL "$base/$bundle" -o $bundle
+            curl.exe -fsSL "$base/$deps" -o $deps
+            if ((Get-FileHash $bundle).Hash -ne 'b2e5161a4e767b18965712a709ddb1b9c01e277a315deb0e125637fa2e627a3c' -or
+                (Get-FileHash $deps).Hash -ne '30201a7a84d2204ec2f22729794f86f726cde5c6f33437d1e54a2bc113b500a0') {
+              throw 'WinGet download checksum mismatch'
+            }
+            Expand-Archive $deps -DestinationPath dependencies
+            $packages = (Get-ChildItem "dependencies\$env:RUNNER_ARCH\*.appx").FullName
+            Add-AppxPackage -Path $bundle -DependencyPath $packages -ForceApplicationShutdown
+          }
+          winget --version
+      - name: Validate, install and remove the portable package
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $version = $env:TAG.Substring(1)
+          $revision = git rev-parse "refs/tags/$env:TAG^{commit}"
+          $path = "dist/manifests/u/UDYAT/Tonka/$version"
+          winget validate --manifest $path
+          winget settings --enable LocalManifestFiles
+          try {
+            winget install --manifest $path --scope user --disable-interactivity
+            $cli = "$env:LOCALAPPDATA\Microsoft\WinGet\Links\tonka.exe"
+            if ((& $cli --version) -ne "tonka $version ($revision)") { throw 'Wrong build' }
+            & $cli show cli-y49w
+            winget uninstall --name Tonka --exact --source winget --disable-interactivity
+            if (Test-Path $cli) { throw 'WinGet did not remove the command' }
+          } finally {
+            winget settings --disable LocalManifestFiles
+          }
+      - uses: actions/upload-artifact@v7
+        if: matrix.os == 'windows-latest'
+        with:
+          name: winget-manifests
+          path: dist/manifests/
+          if-no-files-found: error

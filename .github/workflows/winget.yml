@@ -56,7 +56,7 @@ jobs:
             }
             Expand-Archive $deps -DestinationPath dependencies
             $packages = (Get-ChildItem "dependencies\$env:RUNNER_ARCH\*.appx").FullName
-            Add-AppxPackage -Path $bundle -DependencyPath $packages
+            Add-AppxPackage -Path $bundle -DependencyPath $packages -ForceApplicationShutdown
           }
           winget --version
       - name: Validate, install and remove the portable package
@@ -68,11 +68,11 @@ jobs:
           winget validate --manifest $path
           winget settings --enable LocalManifestFiles
           try {
-            winget install --manifest $path --scope user --disable-interactivity --accept-source-agreements
+            winget install --manifest $path --scope user --disable-interactivity
             $cli = "$env:LOCALAPPDATA\Microsoft\WinGet\Links\tonka.exe"
             if ((& $cli --version) -ne "tonka $version ($revision)") { throw 'Wrong build' }
             & $cli show cli-y49w
-            winget uninstall --manifest $path --disable-interactivity
+            winget uninstall --name Tonka --exact --source winget --disable-interactivity
             if (Test-Path $cli) { throw 'WinGet did not remove the command' }
           } finally {
             winget settings --disable LocalManifestFiles

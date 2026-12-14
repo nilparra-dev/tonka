@@ -89,11 +89,33 @@ gh workflow run ci.yml --ref v0.1.0-rc.1 -f draft_release=true
 ```
 
 The [draft job](../.github/workflows/release.yml) waits for the full matrix and uses only archives from that run.
-It attaches six archives and six SHA-256 files and marks prerelease versions accordingly.
+It attaches six `.tar.gz` archives, two Windows ZIPs and their eight SHA-256 files.
+The [WinGet script](../scripts/winget.py) checks that the Windows archives contain identical files.
+The draft job marks prerelease versions accordingly.
 Review the generated notes against the changelog and verify the tag, checksums and download links before publishing manually.
 The workflow does not publish the draft or upload crates.
 
 Publish `tonka-core` before `tonka`, since the CLI requires that exact version. Repeat installation and the [quickstart](quickstart.md) from each public channel before advertising it. Website activation is a [separate decision](../CONTRIBUTING.md#website-deployment).
+
+## Homebrew and WinGet
+
+Update the version and four SHA-256 values in the [tap formula](https://github.com/nilparra-dev/homebrew-tap/blob/main/Formula/tonka.rb).
+Check that the tap tests install, run and remove the new binary on both architectures on macOS and Linux.
+
+After publication, the [WinGet workflow](../.github/workflows/winget.yml) downloads the
+Windows archives and checksums from the release. Both Windows runners must pass
+`winget validate`, install the portable command, report the tagged commit and uninstall it.
+Download the `winget-manifests` artifact into `manifests/` in a fork of
+[winget-pkgs](https://github.com/microsoft/winget-pkgs). Submit only the three files for
+the new version under `manifests/u/UDYAT/Tonka/`. Check the PR for validation and CLA requests.
+
+To reproduce the manifest set locally with Python 3.11+:
+
+```sh
+gh release download v0.1.0-rc.1 --dir target/winget --pattern '*-pc-windows-msvc.*'
+python scripts/winget.py 0.1.0-rc.1 target/winget
+winget validate --manifest target/winget/manifests/u/UDYAT/Tonka/0.1.0-rc.1
+```
 
 ## Publish to npm
 

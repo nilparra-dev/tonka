@@ -94,3 +94,39 @@ Review the generated notes against the changelog and verify the tag, checksums a
 The workflow does not publish the draft or upload crates.
 
 Publish `tonka-core` before `tonka`, since the CLI requires that exact version. Repeat installation and the [quickstart](quickstart.md) from each public channel before advertising it. Website activation is a [separate decision](../CONTRIBUTING.md#website-deployment).
+
+## Publish to npm
+
+The [npm workflow](../.github/workflows/npm.yml) runs when a GitHub release is published.
+It checks the SHA-256 files, packs the six native packages and `@udyat/tonka`, and tests
+the same tarballs through a local registry on all six runners. Each install must report
+the version and source commit of the release tag. Only the publish job has OIDC access.
+Release candidates use `next`. Stable versions use `latest`.
+
+For a rehearsal, run the workflow on `main` with the published tag and leave `publish` off.
+PRs that change npm packaging use the first public candidate as a fixture. To test locally
+with Python 3.11+, Node 24, Git and the GitHub CLI, start with empty output directories:
+
+```sh
+gh release download v0.1.0-rc.1 --dir target/npm-rc1 --pattern 'tonka-*.tar.gz*'
+python npm/pack.py 0.1.0-rc.1 target/npm-rc1 target/npm-packages
+python npm/test.py target/npm-packages 0.1.0-rc.1 "$(git rev-parse 'v0.1.0-rc.1^{commit}')"
+python npm/publish.py target/npm-packages 0.1.0-rc.1 --dry-run
+```
+
+Add `--extra` to the test command to exercise `pnpm dlx` and `bun x` if both are installed.
+Keep the output directory outside the package sources. Use a fresh directory for each build.
+
+### First publication
+
+npm requires existing packages before it can trust a workflow. Download the `npm-packages`
+artifact from a successful six-platform run. From a signed-in npm account with write access
+to `@udyat` and 2FA enabled, run `python npm/publish.py DIRECTORY VERSION --publish`.
+It publishes the native packages first and the launcher last. If interrupted, rerun with
+the same artifact. It skips versions with matching integrity and stops on a mismatch.
+
+Before the next release, configure [trusted publishing](https://docs.npmjs.com/trusted-publishers/)
+for each of the seven packages. Use `nilparra-dev/tonka`, workflow `npm.yml`, and allow
+`npm publish`. Configure it within two days of the first automated publish so the setup
+doesn't expire. To retry a failed release, dispatch the workflow on `main` with the original
+tag and `publish` enabled. Verify `npx --yes @udyat/tonka@VERSION --version` outside the checkout.

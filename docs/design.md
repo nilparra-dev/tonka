@@ -316,7 +316,10 @@ Run `ci` manually to test the [full matrix](install.md) without a tag. Pushing a
 
 Keep both crate versions and the exact `tonka-core` dependency in sync. Run `cargo package --workspace --locked` on stable Rust to verify both crates together. Before a public release, check the name and license, make sure the repository links work for readers and confirm the crate names again. Publish `tonka-core` first. Once the index lists it, verify and publish `tonka`, then test `cargo install --locked tonka --version 0.1.0-rc.1` outside the checkout with the published version. A prerelease needs an explicit version.
 
-Homebrew, Scoop or winget and an npm wrapper are future options. The npm name `tonka` belongs to an unrelated package.
+The [npm workflow](../.github/workflows/npm.yml) repackages the six release archives for `@udyat/tonka`.
+The launcher pins the native packages to its own version. npm selects a binary by OS, CPU and, on Linux, libc.
+The launcher passes arguments and standard streams to that binary. Installation needs no Rust build or postinstall download.
+The unscoped npm name `tonka` belongs to an unrelated package.
 
 ### Editor support
 
@@ -344,7 +347,7 @@ Homebrew, Scoop or winget and an npm wrapper are future options. The npm name `t
 
 ## Open questions
 
-- Name of the npm wrapper package, since `tonka` is taken there. Check Scoop and winget too before the first release.
+- Check the package name in Scoop and winget before adding Windows package managers.
 - Whether to ship `tonka migrate` for the old single-file format, or leave migration as a manual step. The current build refuses a `TONKA` file with a clear message.
 
 ## To verify before relying on it

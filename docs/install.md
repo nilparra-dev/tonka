@@ -1,6 +1,27 @@
 # Install Tonka
 
-Install Git for history lookups. Choose a [prebuilt archive](#prebuilt-candidates) to skip the Rust build.
+Install Git for history lookups. Use [npm](#npm), download a [prebuilt archive](#prebuilt-candidates)
+or [build from source](#from-source).
+
+## npm
+
+With Node.js 22 or newer, try [@udyat/tonka](https://www.npmjs.com/package/@udyat/tonka)
+without installing it globally:
+
+```sh
+npx @udyat/tonka --help
+```
+
+To use `tonka` in any repository:
+
+```sh
+npm install -g @udyat/tonka
+tonka --version
+```
+
+npm installs one native binary for Windows, macOS or Linux with glibc on x64 or ARM64.
+Leave optional dependencies enabled. The unscoped `tonka` package on npm is a different project.
+To pin this candidate, use `npm install -g @udyat/tonka@0.1.0-rc.1`.
 
 ## From source
 
@@ -139,6 +160,9 @@ Copy-Item skills\tonka\SKILL.md "$HOME\.config\opencode\skills\tonka\"
 ## Update or remove
 
 Compare the commit in `tonka --version` with the release tag. In a project, `tonka doctor` shows the executable path. A project without `TONKA/` reports a setup issue until you choose to run `tonka init`.
+
+For a global npm install, run `npm install -g @udyat/tonka@latest` to update or
+`npm uninstall -g @udyat/tonka` to remove it. Neither command changes tracked tasks.
 
 Keep the previous archive for rollback. To update, close running copies of Tonka and repeat the steps in a fresh directory. To roll back, repeat them with the previous archive. [Update the optional skill](#for-coding-agents) from the same extracted directory.
 

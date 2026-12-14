@@ -53,8 +53,21 @@ With [Homebrew](https://github.com/nilparra-dev/homebrew-tap) on macOS or Linux:
 brew install nilparra-dev/tap/tonka
 ```
 
-Both package managers install a native binary. Linux builds require glibc.
-You can also [download Tonka 0.1.0-rc.1](docs/install.md#prebuilt-candidates) directly. You need Git to trace changes.
+Without a package manager, use the [direct installers](docs/install.md#direct-installers).
+On macOS or Linux with glibc:
+
+```sh
+curl -fsSL https://tonka.udyat.dev/install.sh | sh
+```
+
+On Windows, run this in PowerShell:
+
+```powershell
+irm https://tonka.udyat.dev/install.ps1 | iex
+```
+
+You can also use [Scoop](docs/install.md#scoop) or [download Tonka 0.1.0-rc.1](docs/install.md#prebuilt-candidates).
+You need Git to trace changes.
 
 To install from [crates.io](https://crates.io/crates/tonka/0.1.0-rc.1) with Rust 1.88 or newer:
 

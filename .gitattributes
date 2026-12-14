@@ -1,2 +1,3 @@
 *.sh text eol=lf
+web/public/install.ps1 text eol=lf
 LICENSE text eol=lf

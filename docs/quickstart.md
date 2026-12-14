@@ -12,8 +12,8 @@ Install Git. With Node.js 22 or newer, run:
 npm install -g @udyat/tonka
 ```
 
-You can also use [Homebrew](install.md#homebrew), [download a binary](install.md#prebuilt-candidates)
-or [install with Cargo](install.md#from-source).
+Without Node.js, use the [direct installers](install.md#direct-installers),
+[Homebrew](install.md#homebrew), [Scoop](install.md#scoop) or [Cargo](install.md#from-source).
 
 Check `tonka --version`. If you have multiple installations, `tonka doctor`
 shows which binary your shell found. Older builds may not have `doctor`.

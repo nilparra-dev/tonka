@@ -1,0 +1,90 @@
+name: Direct installers
+
+on:
+  pull_request:
+    paths: ['web/public/install.*', '.github/workflows/installers.yml']
+  push:
+    branches: [main]
+    paths: ['web/public/install.*', '.github/workflows/installers.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-26-intel, ubuntu-latest, ubuntu-24.04-arm, windows-latest, windows-11-arm]
+    env:
+      VERSION: 0.1.0-rc.1
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install through a pipe, replace and reject a corrupt archive
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export TONKA_INSTALL_DIR="$RUNNER_TEMP/tonka test"
+          cli="$TONKA_INSTALL_DIR/tonka"
+          expected="tonka $VERSION ($(git rev-parse "refs/tags/v$VERSION^{commit}"))"
+          cat web/public/install.sh | sh
+          test "$("$cli" --version)" = "$expected"
+          TONKA_VERSION="$VERSION" sh web/public/install.sh
+          "$cli" show cli-y49w
+          mkdir "$RUNNER_TEMP/mock"
+          cat > "$RUNNER_TEMP/mock/curl" <<'EOF'
+          #!/bin/sh
+          while [ "$#" -gt 1 ]; do
+            if [ "$1" = -o ]; then echo corrupt > "$2"; exit 0; fi
+            shift
+          done
+          exit 1
+          EOF
+          chmod +x "$RUNNER_TEMP/mock/curl"
+          if PATH="$RUNNER_TEMP/mock:$PATH" sh web/public/install.sh 2> error.log; then exit 1; fi
+          grep -F 'SHA-256 mismatch' error.log
+          test "$("$cli" --version)" = "$expected"
+          test "$(ls -A "$TONKA_INSTALL_DIR")" = tonka
+      - name: Install through Windows PowerShell and check the default PATH
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          Get-Content -Raw web/public/install.ps1 | Invoke-Expression
+          $revision = git rev-parse "refs/tags/v$env:VERSION^{commit}"
+          if ((tonka --version) -ne "tonka $env:VERSION ($revision)") { throw 'Wrong build' }
+          if ((Get-Command tonka).Source -ne "$HOME\.local\bin\tonka.exe") { throw 'Wrong binary' }
+          if (([Environment]::GetEnvironmentVariable('Path', 'User') -split ';') -notcontains "$HOME\.local\bin") {
+            throw 'Missing user PATH entry'
+          }
+          tonka show cli-y49w
+      - name: Replace a custom install in PowerShell 7 and reject a corrupt archive
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:TONKA_INSTALL_DIR = "$env:RUNNER_TEMP\tonka test"
+          $env:TONKA_VERSION = $env:VERSION
+          $cli = "$env:TONKA_INSTALL_DIR\tonka.exe"
+          New-Item -ItemType Directory $env:TONKA_INSTALL_DIR | Out-Null
+          Set-Content $cli 'old version'
+          $originalPath = $env:Path
+          & .\web\public\install.ps1
+          if ((& $cli -V) -ne "tonka $env:VERSION") { throw 'Upgrade failed' }
+          if ($originalPath -ne $env:Path) { throw 'Custom install changed PATH' }
+          function Invoke-WebRequest {
+            param([switch]$UseBasicParsing, $Uri, $OutFile)
+            Set-Content $OutFile 'corrupt'
+          }
+          try {
+            & .\web\public\install.ps1
+            throw 'Accepted a corrupt archive'
+          } catch {
+            if ($_.Exception.Message -notmatch 'SHA-256 mismatch') { throw }
+          }
+          if ((& $cli -V) -ne "tonka $env:VERSION") { throw 'Lost the previous binary' }
+          if (@(Get-ChildItem -Force $env:TONKA_INSTALL_DIR).Count -ne 1) { throw 'Staging files remain' }

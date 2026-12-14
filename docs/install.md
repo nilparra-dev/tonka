@@ -1,7 +1,34 @@
 # Install Tonka
 
-Install Git for history lookups. Use [npm](#npm) or [Homebrew](#homebrew), download a [prebuilt archive](#prebuilt-candidates)
+Install Git for history lookups. Choose a direct installer or use [npm](#npm),
+[Homebrew](#homebrew) or [Scoop](#scoop). You can also [download an archive](#prebuilt-candidates)
 or [build from source](#from-source).
+
+## Direct installers
+
+On macOS or Linux with glibc, run:
+
+```sh
+curl -fsSL https://tonka.udyat.dev/install.sh | sh
+```
+
+The script installs `~/.local/bin/tonka`. If your shell can't find it, run
+`export PATH="$HOME/.local/bin:$PATH"` and add that line to your shell profile.
+
+On Windows, run this in PowerShell:
+
+```powershell
+irm https://tonka.udyat.dev/install.ps1 | iex
+```
+
+PowerShell installs `$HOME\.local\bin\tonka.exe` and adds the directory to your
+current session and user `Path`. Run `tonka --version` to check the installation.
+
+Both [install.sh](https://tonka.udyat.dev/install.sh) and [install.ps1](https://tonka.udyat.dev/install.ps1)
+select the x64 or ARM64 archive and check its SHA-256 and CLI version before replacing
+the executable. They install only the CLI. Set `TONKA_INSTALL_DIR` to an absolute
+directory to choose a different location and manage `PATH` yourself.
+Set `TONKA_VERSION` to a published version without the `v` prefix to pin a release.
 
 ## npm
 
@@ -34,6 +61,19 @@ tonka --version
 ```
 
 The optional agent skill is at `$(brew --prefix tonka)/share/tonka/skills/tonka/SKILL.md`.
+
+## Scoop
+
+On Windows x64 or ARM64 with [Scoop](https://scoop.sh/), add the
+[UDYAT bucket](https://github.com/nilparra-dev/scoop-bucket) once:
+
+```powershell
+scoop bucket add udyat https://github.com/nilparra-dev/scoop-bucket
+scoop install udyat/tonka
+tonka --version
+```
+
+The optional agent skill is at `$(scoop prefix tonka)\skills\tonka\SKILL.md`.
 
 ## From source
 
@@ -182,6 +222,11 @@ For a global npm install, run `npm install -g @udyat/tonka@latest` to update or
 `npm uninstall -g @udyat/tonka` to remove it. Neither command changes tracked tasks.
 
 With Homebrew, use `brew upgrade nilparra-dev/tap/tonka` or `brew uninstall nilparra-dev/tap/tonka`.
+
+With Scoop, use `scoop update tonka` or `scoop uninstall tonka`.
+
+For a direct install, rerun the installer to update or delete the executable to remove it.
+If you set `TONKA_VERSION`, clear it first to get the default release.
 
 Keep the previous archive for rollback. To update, close running copies of Tonka and repeat the steps in a fresh directory. To roll back, repeat them with the previous archive. [Update the optional skill](#for-coding-agents) from the same extracted directory.
 

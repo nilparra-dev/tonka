@@ -97,6 +97,17 @@ The workflow does not publish the draft or upload crates.
 
 Publish `tonka-core` before `tonka`, since the CLI requires that exact version. Repeat installation and the [quickstart](quickstart.md) from each public channel before advertising it. Website activation is a [separate decision](../CONTRIBUTING.md#website-deployment).
 
+## Direct installers and Scoop
+
+After publication, update `release` and the four `.tar.gz` digests in [install.sh](../web/public/install.sh)
+and the version and two ZIP digests in [install.ps1](../web/public/install.ps1).
+Set `VERSION` in the [installer tests](../.github/workflows/installers.yml) to the same version.
+Check all six runners before merging. After deployment, compare both scripts on `tonka.udyat.dev`
+with the files in `web/public/`.
+
+Run `checkver.ps1` in the [Scoop bucket](https://github.com/nilparra-dev/scoop-bucket#updating-the-manifest).
+Compare both hashes with the published ZIPs and check the x64 and ARM64 install jobs.
+
 ## Homebrew and WinGet
 
 Update the version and four SHA-256 values in the [tap formula](https://github.com/nilparra-dev/homebrew-tap/blob/main/Formula/tonka.rb).

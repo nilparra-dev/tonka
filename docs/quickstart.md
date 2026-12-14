@@ -6,11 +6,11 @@ or follow along in a new repository.
 
 ## Install Tonka
 
-Use Git and Rust 1.88 or newer.
-To skip the Rust build, [install a prebuilt candidate](install.md#prebuilt-candidates).
+Use Git and Node.js 22 or newer. You can also [download a binary](install.md#prebuilt-candidates)
+or [install with Cargo](install.md#from-source).
 
 ```sh
-cargo install --locked tonka --version 0.1.0-rc.1
+npm install -g @udyat/tonka
 ```
 
 Check `tonka --version`. If you have multiple installations, `tonka doctor`

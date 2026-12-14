@@ -35,7 +35,20 @@ The task file is gone. Git still has the [change](https://github.com/nilparra-de
 
 ## Install
 
-[Download Tonka 0.1.0-rc.1](docs/install.md#prebuilt-candidates) for Windows, macOS or Linux. You need Git to trace changes.
+Try [Tonka on npm](https://www.npmjs.com/package/@udyat/tonka) with Node.js 22 or newer:
+
+```sh
+npx @udyat/tonka --help
+```
+
+To keep the `tonka` command on your PATH:
+
+```sh
+npm install -g @udyat/tonka
+```
+
+npm installs the native binary for Windows, macOS or Linux with glibc.
+You can also [download Tonka 0.1.0-rc.1](docs/install.md#prebuilt-candidates) directly. You need Git to trace changes.
 
 To install from [crates.io](https://crates.io/crates/tonka/0.1.0-rc.1) with Rust 1.88 or newer:
 
@@ -47,7 +60,8 @@ Check `tonka --version`, then follow the [quickstart](https://tonka.udyat.dev/do
 
 ## Try it on Tonka
 
-Run these commands in a full clone of this repository. They only read files and Git history.
+In a full clone of this repository, run `npx @udyat/tonka show cli-y49w` or use the installed CLI.
+These commands only read files and Git history.
 
 ```sh
 tonka show cli-y49w
